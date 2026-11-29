@@ -250,6 +250,20 @@ static int hx_load(Hx *x,HfsMount *slot)
             hx_fork_free(x,&f);if(rc)return rc;
         }
     }
+    /* Every non-bad-block overflow record must belong to an existing
+     * fork and follow its inline record at an exact native FABN. */
+    for(uint32_t i=0;i<x->ext.n;++i){
+        uint8_t *r=x->ext.r[i].raw;uint32_t id=be32(r+2),kind=r[1],logical=be16(r+6);
+        if(id==5)continue;
+        const uint8_t *in;uint32_t physical;
+        if(id==4&&kind==0){in=x->mdb+150;physical=be32(x->mdb+146);}
+        else{HxRec *o=hx_byid(x,id);if(!o||hx_value(o)[0]!=2||(kind!=0&&kind!=255))return IFS_FS_CORRUPT;
+            uint8_t *d=hx_value(o);in=d+(kind?86:74);physical=be32(d+(kind?40:30));}
+        uint32_t fabn=0;for(unsigned k=0;k<3;++k)fabn+=be16(in+4*k+2);
+        uint64_t needed=((uint64_t)physical+x->unit-1)/x->unit;
+        if(i){uint8_t *prev=x->ext.r[i-1].raw;if(be32(prev+2)==id&&prev[1]==kind){fabn=be16(prev+6);for(unsigned k=0;k<3;++k)fabn+=be16(prev+10+4*k);}}
+        if(logical!=fabn||logical>=needed)return IFS_FS_CORRUPT;
+    }
     /* CNID 5 records reserve known bad allocation blocks. They are not
      * ordinary file forks and must never become free allocator space. */
     for(uint32_t i=0;i<x->ext.n;++i){

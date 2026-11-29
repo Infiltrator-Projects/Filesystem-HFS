@@ -194,7 +194,8 @@ restart:;
         if(hx_cancel(x))return IFS_FS_BUSY;
         HxRec *r=&x->cat.r[i];uint8_t *d=hx_value(r);uint32_t id=hx_id(r),par=be32(r->raw+2);
         if(d[0]>2){
-            HxRec *owner=hx_byid(x,par);if(!owner)return IFS_FS_CORRUPT;
+            HxRec *owner=hx_byid(x,par);
+            if(!owner){++x->errors;if(repair){hx_delete(&x->cat,i);goto restart;}continue;}
             if(d[0]!=(hx_value(owner)[0]==1?3:4)||d[14]>31)return IFS_FS_CORRUPT;
             if(be32(d+10)!=be32(owner->raw+2)||d[14]!=owner->raw[6]||
                memcmp(d+15,owner->raw+7,d[14])){
@@ -207,9 +208,28 @@ restart:;
         if(id>maxid)maxid=id;
         if(id==2){if(par!=1||d[0]!=1)return IFS_FS_CORRUPT;}
         else{
+            /* An absent immediate parent is unambiguous: reconnect this
+             * object, preserving the entire subtree and both forks. A
+             * cycle or a non-directory parent remains an unsafe graph. */
+            if(!hx_byid(x,par)){
+                ++x->errors;
+                if(repair){
+                    uint8_t name[31];static const char hex[]="0123456789ABCDEF";
+                    memcpy(name,"Recovered-",10);for(unsigned k=0;k<8;++k)name[10+k]=(uint8_t)hex[(id>>(28-4*k))&15];
+                    uint32_t len=18;unsigned suffix=0;
+                    while(hx_find(x,2,name,len)){if(suffix==255)return IFS_FS_EXISTS;++suffix;name[18]='-';name[19]=(uint8_t)hex[suffix>>4];name[20]=(uint8_t)hex[suffix&15];len=21;}
+                    HxRec copy={0};uint32_t key=format_key(copy.raw,2,(const char*)name,len);
+                    copy.len=key+(d[0]==1?70u:102u);memcpy(copy.raw+key,d,copy.len-key);
+                    unsigned dir=d[0]==1;if(!dir)copy.raw[key+2]|=2;
+                    for(uint32_t j=0;j<x->cat.n;){HxRec *a=&x->cat.r[j];if(hx_id(a)==id||(!a->raw[6]&&be32(a->raw+2)==id))hx_delete(&x->cat,j);else ++j;}
+                    int rc=hx_insert(x,&x->cat,&copy,1);if(!rc)rc=hx_thread(x,id,2,name,len,dir);if(rc)return rc;
+                    goto restart;
+                }
+            }
             for(uint32_t p=par,k=0;p!=2;++k){
                 HxRec *parent=hx_byid(x,p);
-                if(!parent||hx_value(parent)[0]!=1||p==id||k>=x->cat.n)return IFS_FS_CORRUPT;
+                if(!parent)break; /* immediate-parent pass reconnects the ancestor */
+                if(hx_value(parent)[0]!=1||p==id||k>=x->cat.n)return IFS_FS_CORRUPT;
                 p=be32(parent->raw+2);
             }
         }
