@@ -44,7 +44,7 @@ add_custom_command(OUTPUT "${HFS_FIRMWARE_ELF}"
     "-DCOMMON_INCLUDE_DIR=${infiltratr_common_SOURCE_DIR}/include"
   COMMAND "${CMAKE_COMMAND}" --build "${HFS_FIRMWARE_DIR}" --parallel 2
   DEPENDS module/firmware/CMakeLists.txt module/firmware/runtime.c
-    native/hfs_catalog_v2.c native/hfs_catalog_v2.h module/hfs_module.c
+    native/hfs_catalog_v2.c native/hfs_catalog_v2.h native/hfs_names.h module/hfs_module.c
     "${infiltratr_common_SOURCE_DIR}/include/infiltratr/filesystem_module_v2.h"
   VERBATIM)
 add_custom_target(hfs-firmware-elf DEPENDS "${HFS_FIRMWARE_ELF}")

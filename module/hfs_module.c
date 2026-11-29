@@ -7,6 +7,7 @@
  */
 #include <infiltratr/filesystem_module_v2.h>
 #include "hfs_catalog_v2.h"
+#include "hfs_names.h"
 #include <stdint.h>
 #include <stdatomic.h>
 #include <stddef.h>
@@ -85,7 +86,7 @@ static int examine(const IfsFsHostRuntimeV2 *host,uint32_t *variant,
     if(details) {
         details->structure_bytes=sizeof(*details);
         details->variant=1u;
-        details->max_name_bytes=31u; /* HFS Pascal filename (MacRoman bytes) */
+        details->max_name_bytes=93u; /* 31 native characters, at most 3 UTF-8 bytes each */
         details->block_bytes=block_bytes;
         details->total_bytes=physical;
         details->free_bytes=(uint64_t)free_blocks*block_bytes;
@@ -967,11 +968,10 @@ static int format_volume(const IfsFsHostRuntimeV2 *h,uint32_t variant,
        h->volume_bytes%4096u || h->volume_bytes<32ull*1024u*1024u ||
        h->volume_bytes>2ull*1024u*1024u*1024u)return IFS_FS_UNSUPPORTED;
     if(!label || !*label)label="Untitled";
-    const size_t n=strlen(label);
-    if(n>27u)return IFS_FS_INVALID;
-    for(size_t i=0u;i<n;++i)
-        if((unsigned char)label[i]<32u || (unsigned char)label[i]>126u ||
-           label[i]==':' || label[i]=='/')return IFS_FS_INVALID;
+    uint8_t native_label[28]={0};uint32_t n=0;
+    int conversion=hfs_name_encode(label,strlen(label),native_label,27u,&n,0);
+    if(conversion)return conversion;
+    label=(const char*)native_label;
     lock_registry();
     if(formatting){unlock_registry();return IFS_FS_BUSY;}
     for(unsigned i=0u;i<HFS_MAX_MOUNTS;++i)
@@ -995,15 +995,8 @@ static int volume_label(void *volume,char *out,uint32_t cap,uint32_t *bytes)
     HfsMount *slot;
     int rc=acquire_mount(volume,&slot);
     if(rc!=IFS_FS_OK)return rc;
-    uint32_t n=slot->catalog.label_length;
-    for(uint32_t i=0;i<n;++i) {
-        uint8_t c=slot->catalog.label[i];
-        if(c<32u || c==127u)return release_mount(slot,IFS_FS_CORRUPT);
-        if(c>=128u)return release_mount(slot,IFS_FS_UNSUPPORTED);
-    }
-    if(n>=cap)return release_mount(slot,IFS_FS_NO_SPACE);
-    memcpy(out,slot->catalog.label,n);out[n]=0;*bytes=n;
-    return release_mount(slot,IFS_FS_OK);
+    rc=hfs_name_decode(slot->catalog.label,slot->catalog.label_length,out,cap,bytes,0);
+    return release_mount(slot,rc);
 }
 static const IfsFsVolumeOpsV2 volume_ops={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsVolumeOpsV2),
