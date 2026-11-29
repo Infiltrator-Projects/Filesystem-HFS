@@ -253,8 +253,8 @@ static int hx_format_profile(IfsFsFormatProfileV2 *p)
 {
     if(!p||p->structure_bytes<sizeof(*p))return IFS_FS_INVALID;
     *p=(IfsFsFormatProfileV2){.structure_bytes=sizeof(*p),.flags=IFS_FS_FORMAT_ACCEPTS_LABEL,
-      .format_variant=1,.probe_variant=1,.minimum_bytes=32ull*1024*1024,
-      .recommended_bytes=128ull*1024*1024,.maximum_bytes=2ull*1024*1024*1024,.layout=IFS_FS_LAYOUT_MULTI_EXTENT};
+      .format_variant=1,.probe_variant=1,.minimum_bytes=400ull*1024,
+      .recommended_bytes=128ull*1024*1024,.maximum_bytes=2ull*1024*1024*1024*1024,.layout=IFS_FS_LAYOUT_MULTI_EXTENT};
     return IFS_FS_OK;
 }
 static const IfsFsFormatProfileOpsV2 hx_format_ops={

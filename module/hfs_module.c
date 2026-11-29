@@ -462,10 +462,30 @@ static const IfsFsAllocationOpsV2 allocation_group={
 };
 
 
+/* Initialize the B-tree allocation map, including continuation map nodes
+ * when an allocation block contains more than 2048 logical B-tree nodes. */
+static int format_initial_tree(const IfsFsHostRuntimeV2 *h,uint64_t at,uint8_t *tree,uint32_t unit,int cat)
+{
+    uint32_t total=unit/512u,base=cat?2u:1u,maps=hx_mapnodes(total),used=base+maps;
+    if(used>total)return IFS_FS_NO_SPACE;
+    uint8_t *hdr=tree;store32(hdr+40,total-used);
+    memset(hdr+248,0,256);
+    for(uint32_t i=0;i<used&&i<2048u;++i)hdr[248+i/8u]|=(uint8_t)(0x80u>>(i%8u));
+    if(maps)store32(hdr,base);
+    int rc=format_write(h,at,tree,base*512u);if(rc)return rc;
+    for(uint32_t i=0;i<maps;++i){
+        uint8_t node[512]={0};if(i+1<maps)store32(node,base+i+1);
+        node[8]=2;store16(node+10,1);store16(node+510,14);store16(node+508,506);
+        uint32_t first=2048u+i*3936u;
+        for(uint32_t j=0;j<3936u&&first+j<used;++j)node[14+j/8u]|=(uint8_t)(0x80u>>(j%8u));
+        rc=format_write(h,at+(uint64_t)(base+i)*512u,node,512u);if(rc)return rc;
+    }
+    return IFS_FS_OK;
+}
 static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
 {
     const uint64_t available=h->volume_bytes-HFS_FMT_HEAP-1024u;
-    uint32_t unit=4096u;
+    uint32_t unit=h->volume_bytes<32ull*1024u*1024u?1024u:4096u;
     while(available/unit>UINT16_MAX)unit*=2u;
     const uint32_t blocks=(uint32_t)(available/unit);
     uint32_t n=(uint32_t)strlen(label),now=2082844800u;
@@ -473,7 +493,7 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
         uint64_t t=h->realtime_ns(h->context)/1000000000ull;
         if(t<=UINT32_MAX-2082844800u)now+=(uint32_t)t;
     }
-    uint8_t *tree=h->allocate(h->context,unit);
+    uint8_t *tree=h->allocate(h->context,1024u);
     if(!tree)return IFS_FS_NO_MEMORY;
     uint8_t bitmap[HFS_FMT_BITMAP]={0},mdb[512]={0};
     int rc;
@@ -494,11 +514,11 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
         bitmap[bit/8u]|=(uint8_t)(0x80u>>(bit%8u));
     rc=format_write(h,1536u,bitmap,sizeof(bitmap));
     if(rc!=IFS_FS_OK)goto done;
-    memset(tree,0,unit);
+    memset(tree,0,1024u);
     format_tree(tree,unit/HFS_FMT_NODE,0);
-    rc=format_write(h,HFS_FMT_HEAP,tree,unit);
+    rc=format_initial_tree(h,HFS_FMT_HEAP,tree,unit,0);
     if(rc!=IFS_FS_OK)goto done;
-    memset(tree,0,unit);
+    memset(tree,0,1024u);
     format_tree(tree,unit/HFS_FMT_NODE,1);
     /* Two ordered catalogue records: root directory and its mandatory
      * thread record. The classic folder structure is 70 bytes; the
@@ -514,7 +534,7 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
     value[0]=3u;store32(value+10,1u);
     value[14]=(uint8_t)n;memcpy(value+15,label,n);
     at=(uint32_t)(value-leaf)+46u;store16(leaf+506,at);
-    rc=format_write(h,HFS_FMT_HEAP+unit,tree,unit);
+    rc=format_initial_tree(h,HFS_FMT_HEAP+unit,tree,unit,1);
     if(rc!=IFS_FS_OK)goto done;
     if(h->flush(h->context)!=0){rc=IFS_FS_IO_ERROR;goto done;}
 
@@ -527,7 +547,7 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
     store32(mdb+70,1u);store32(mdb+74,unit);store32(mdb+78,unit);
     store32(mdb+130,unit);store16(mdb+136,1u);
     store32(mdb+146,unit);store16(mdb+150,1u);store16(mdb+152,1u);
-    if(h->logical_sector_bytes<=1024u) {
+    if(h->logical_sector_bytes<=1024u&&unit>=4096u&&unit<=32768u) {
         HrGeometry geometry={.unit=unit,.blocks=blocks,.created=now,.catalogue_size=unit,.volume_bytes=h->volume_bytes};
         rc=hr_journal_write(h,&geometry,NULL);
         if(rc!=IFS_FS_OK)goto done;
@@ -562,8 +582,8 @@ static int format_volume(const IfsFsHostRuntimeV2 *h,uint32_t variant,
        !(h->capabilities&IFS_FS_HOST_EXCLUSIVE) ||
        !(h->capabilities&IFS_FS_HOST_DURABLE))return IFS_FS_ACCESS;
     if(variant!=1u || flags || h->logical_sector_bytes>4096u ||
-       h->volume_bytes%4096u || h->volume_bytes<32ull*1024u*1024u ||
-       h->volume_bytes>2ull*1024u*1024u*1024u)return IFS_FS_UNSUPPORTED;
+       h->volume_bytes%512u || h->volume_bytes<400ull*1024u ||
+       h->volume_bytes>2ull*1024u*1024u*1024u*1024u)return IFS_FS_UNSUPPORTED;
     if(!label || !*label)label="Untitled";
     uint8_t native_label[28]={0};uint32_t n=0;
     int conversion=hfs_name_encode(label,strlen(label),native_label,27u,&n,0);
