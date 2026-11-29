@@ -101,7 +101,7 @@ void hfs_catalogue_close_v2(HfsCatalogueV2 *v)
 }
 static int check_allocated_extents(const HfsCatalogueV2 *v,
                                    const HfsExtentV2 ext[3],
-                                   uint64_t used_bytes)
+                                   uint64_t used_bytes,int repair)
 {
     uint64_t span=0;
     for (unsigned i=0;i<3;++i) {
@@ -109,7 +109,7 @@ static int check_allocated_extents(const HfsCatalogueV2 *v,
         uint64_t size=(uint64_t)ext[i].block_count*v->allocation_bytes;
         for (uint32_t b=0;b<ext[i].block_count;++b) {
             int rc=bit_used(v,ext[i].block_start+b);
-            if (rc!=IFS_FS_OK) return rc;
+            if (rc!=IFS_FS_OK&&!repair) return rc;
         }
         if (span>UINT64_MAX-size) return IFS_FS_CORRUPT;
         span+=size;
@@ -147,9 +147,9 @@ static int overflow_find(const HfsCatalogueV2 *v,uint32_t id,uint8_t fork,uint32
     }
     return found?IFS_FS_OK:IFS_FS_CORRUPT;
 }
-int hfs_fork_collect_v2(const HfsCatalogueV2 *v,uint32_t id,uint8_t fork,
+static int fork_collect(const HfsCatalogueV2 *v,uint32_t id,uint8_t fork,
                         const HfsExtentV2 inline_ext[3],uint64_t physical,
-                        HfsExtentV2 **out,uint32_t *count)
+                        HfsExtentV2 **out,uint32_t *count,int repair)
 {
     if(!v||!out||!count||!v->allocation_bytes)return IFS_FS_INVALID;
     *out=NULL;*count=0;
@@ -170,7 +170,7 @@ int hfs_fork_collect_v2(const HfsCatalogueV2 *v,uint32_t id,uint8_t fork,
             if(ended||checked_extent(v,&e)||e.block_count>need-total){rc=IFS_FS_CORRUPT;goto done;}
             for(uint32_t b=e.block_start;b<e.block_start+e.block_count;++b){
                 uint8_t mask=(uint8_t)(0x80u>>(b&7u));
-                if(bit_used(v,b)||(seen[b/8u]&mask)){rc=IFS_FS_CORRUPT;goto done;}
+                if((!repair&&bit_used(v,b))||(seen[b/8u]&mask)){rc=IFS_FS_CORRUPT;goto done;}
                 seen[b/8u]|=mask;
             }
             if(n&&ext[n-1].block_start+ext[n-1].block_count==e.block_start)ext[n-1].block_count+=e.block_count;
@@ -186,7 +186,11 @@ done:
     if(ext)v->host->release(v->host->context,ext);
     v->host->release(v->host->context,seen);return rc;
 }
-int hfs_catalogue_open_v2(const IfsFsHostRuntimeV2 *host, HfsCatalogueV2 *v)
+int hfs_fork_collect_v2(const HfsCatalogueV2 *v,uint32_t id,uint8_t fork,const HfsExtentV2 in[3],uint64_t physical,HfsExtentV2 **out,uint32_t *count)
+{return fork_collect(v,id,fork,in,physical,out,count,0);}
+int hfs_fork_collect_repair_v2(const HfsCatalogueV2 *v,uint32_t id,uint8_t fork,const HfsExtentV2 in[3],uint64_t physical,HfsExtentV2 **out,uint32_t *count)
+{return fork_collect(v,id,fork,in,physical,out,count,1);}
+static int catalogue_open(const IfsFsHostRuntimeV2 *host, HfsCatalogueV2 *v,int repair)
 {
     uint8_t mdb[512], header[64];
     if (!host || !v || !ifs_fs_host_v2_valid(host)) return IFS_FS_INVALID;
@@ -223,8 +227,8 @@ int hfs_catalogue_open_v2(const IfsFsHostRuntimeV2 *host, HfsCatalogueV2 *v)
         hfs_catalogue_close_v2(v);
         return rc;
     }
-    rc=check_allocated_extents(v,v->overflow_extents,v->overflow_size);
-    if(!rc)rc=hfs_fork_collect_v2(v,4u,0,v->catalogue_extents,v->catalogue_size,&v->catalogue_all,&v->catalogue_count);
+    rc=check_allocated_extents(v,v->overflow_extents,v->overflow_size,repair);
+    if(!rc)rc=fork_collect(v,4u,0,v->catalogue_extents,v->catalogue_size,&v->catalogue_all,&v->catalogue_count,repair);
     if (rc!=IFS_FS_OK) {
         hfs_catalogue_close_v2(v);
         return rc;
@@ -254,6 +258,8 @@ int hfs_catalogue_open_v2(const IfsFsHostRuntimeV2 *host, HfsCatalogueV2 *v)
     }
     return IFS_FS_OK;
 }
+int hfs_catalogue_open_v2(const IfsFsHostRuntimeV2 *h,HfsCatalogueV2 *v){return catalogue_open(h,v,0);}
+int hfs_catalogue_open_repair_v2(const IfsFsHostRuntimeV2 *h,HfsCatalogueV2 *v){return catalogue_open(h,v,1);}
 static int parse_entry(const uint8_t *node, uint32_t size,
                        uint32_t start, uint32_t finish,
                        CataloguedEntry *entry)

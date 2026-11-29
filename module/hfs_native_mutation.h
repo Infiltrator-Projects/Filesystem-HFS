@@ -67,7 +67,7 @@ static int hx_getfork(Hx *x,uint32_t id,uint8_t kind,const uint8_t *raw,uint32_t
 {
     HfsExtentV2 inline_ext[3];
     for(unsigned i=0;i<3;++i)inline_ext[i]=(HfsExtentV2){be16(raw+4*i),be16(raw+4*i+2)};
-    int rc=hfs_fork_collect_v2(&x->v->catalog,id,kind,inline_ext,phys,&f->e,&f->n);
+    int rc=x->repair_mode?hfs_fork_collect_repair_v2(&x->v->catalog,id,kind,inline_ext,phys,&f->e,&f->n):hfs_fork_collect_v2(&x->v->catalog,id,kind,inline_ext,phys,&f->e,&f->n);
     if(rc)return rc;
     f->blocks=(uint32_t)(((uint64_t)phys+x->unit-1u)/x->unit);
     f->cap=f->blocks;
@@ -265,9 +265,10 @@ static int hx_load(Hx *x,HfsMount *slot)
         if(hx_bit(x->map,b)==hx_bit(x->owned,b))continue;
         ++x->errors;
         if(!x->repair_mode)return IFS_FS_CORRUPT;
-        if(hx_bit(x->owned,b))return IFS_FS_CORRUPT;
-        hx_set(x->map,b,0); /* verified unowned leaked allocation */
+        hx_set(x->map,b,hx_bit(x->owned,b)); /* uniquely reconstructed native ownership */
     }
+    uint32_t free=0;for(uint32_t b=0;b<x->blocks;++b)if(!hx_bit(x->map,b))++free;
+    if(free!=be16(x->mdb+34)){++x->errors;if(!x->repair_mode)return IFS_FS_CORRUPT;}
     HxRec *root=hx_byid(x,2);if(!root||hx_value(root)[0]!=1)return IFS_FS_CORRUPT;
     return IFS_FS_OK;
 }
@@ -391,6 +392,7 @@ static int hx_commit(Hx *x)
     int rc=hx_rebuild(x);if(rc)return rc;
     uint32_t free=0;for(uint32_t b=0;b<x->blocks;++b)if(!hx_bit(x->map,b))++free;
     store16(x->mdb+34,free);store32(x->mdb+6,mutation_time(h));
+    if(x->repair_mode)store16(x->mdb+10,be16(x->mdb+10)|0x100u);
     if(be32(x->mdb+70)==UINT32_MAX)return IFS_FS_NO_SPACE;
     store32(x->mdb+70,be32(x->mdb+70)+1);
     uint8_t dirty[512];memcpy(dirty,x->oldmdb,512);store16(dirty+10,be16(dirty+10)&~0x100u);
@@ -566,7 +568,16 @@ static int hx_data(Hx *x,const char *path,unsigned resource,uint64_t offset,cons
 static int writable_profile(HfsMount *slot)
 {
     Hx *x=slot->host.allocate(slot->host.context,sizeof(*x));if(!x)return IFS_FS_NO_MEMORY;
-    memset(x,0,sizeof(*x));int rc=hx_load(x,slot);if(!rc&&(be16(x->mdb+10)&0x8080u))rc=IFS_FS_ACCESS;hx_dispose(x);slot->host.release(slot->host.context,x);return rc;
+    memset(x,0,sizeof(*x));int rc=hx_load(x,slot);
+    if(rc==IFS_FS_CORRUPT||slot->mutation_fault){
+        hx_dispose(x);memset(x,0,sizeof(*x));x->repair_mode=1;rc=hx_load(x,slot);
+        /* A repair-only mount needs an independent alternate MDB with the
+         * same native allocation geometry. No arbitrary invalid image is writable. */
+        if(!rc&&(be16(x->oldalt)!=0x4244u||memcmp(x->oldalt+14,x->mdb+14,2)||memcmp(x->oldalt+18,x->mdb+18,6)||memcmp(x->oldalt+28,x->mdb+28,2)))rc=IFS_FS_CORRUPT;
+        if(!rc)slot->mutation_fault=1;
+    }
+    if(!rc&&(be16(x->mdb+10)&0x8080u))rc=IFS_FS_ACCESS;
+    hx_dispose(x);slot->host.release(slot->host.context,x);return rc;
 }
 static int hx_operation(void *volume,const char *path,const char *other,uint32_t op,uint64_t offset,const void *data,uint32_t bytes)
 {

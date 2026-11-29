@@ -25,6 +25,8 @@ typedef struct {
     uint8_t label[27],label_length;
 } HfsCatalogueV2;
 int hfs_catalogue_open_v2(const IfsFsHostRuntimeV2 *, HfsCatalogueV2 *);
+int hfs_catalogue_open_repair_v2(const IfsFsHostRuntimeV2 *,HfsCatalogueV2 *);
+int hfs_fork_collect_repair_v2(const HfsCatalogueV2 *,uint32_t,uint8_t,const HfsExtentV2[3],uint64_t,HfsExtentV2 **,uint32_t *);
 void hfs_catalogue_close_v2(HfsCatalogueV2 *);
 int hfs_fork_collect_v2(const HfsCatalogueV2 *,uint32_t,uint8_t,const HfsExtentV2[3],uint64_t,HfsExtentV2 **,uint32_t *);
 int hfs_catalogue_stat_v2(const HfsCatalogueV2 *, const char *, IfsFsEntryV2 *);

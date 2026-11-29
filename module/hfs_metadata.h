@@ -188,6 +188,7 @@ static int hx_sync(void *volume)
  * Duplicate CNIDs and ambiguous graphs never select an arbitrary winner. */
 static int hx_integrity(Hx *x,int repair)
 {
+restart:;
     uint32_t files=0,dirs=0,rf=0,rd=0,maxid=15;
     for(uint32_t i=0;i<x->cat.n;++i){
         if(hx_cancel(x))return IFS_FS_BUSY;
@@ -228,7 +229,7 @@ static int hx_integrity(Hx *x,int repair)
                     int rc=hx_thread(x,id,par,name,n,d[0]==1);if(rc)return rc;
                     /* insertion may shift this index, so restart after
                      * the unique missing thread has been restored. */
-                    return hx_integrity(x,repair);}
+                    goto restart;}
             }
         }
     }
@@ -243,7 +244,7 @@ static int hx_check_common(void *volume,uint32_t flags,uint64_t *errors,int repa
     if(!errors||flags)return IFS_FS_INVALID;
     *errors=0;HfsMount *slot;Hx *x;int rc=hx_session(volume,&slot,&x,repair,1);if(rc){if(rc==IFS_FS_CORRUPT)*errors=1;return rc;}
     rc=hx_integrity(x,repair);
-    if(!rc&&repair&&x->errors){rc=hx_commit(x);if(!rc)slot->mutation_fault=0;}
+    if(!rc&&repair&&(x->errors||slot->mutation_fault)){rc=hx_commit(x);if(!rc)slot->mutation_fault=0;}
     if(rc==IFS_FS_CORRUPT)++x->errors;
     *errors=x->errors;return hx_end(slot,x,rc);
 }

@@ -98,7 +98,7 @@ static int hr_journal_read(const IfsFsHostRuntimeV2 *h,HrGeometry *g,HrFile *f,i
     if(rc!=IFS_FS_OK)return rc;
     *g=(HrGeometry){.unit=be32(raw+8),.blocks=be32(raw+12),.created=be32(raw+16),
         .catalogue_size=be32(mdb+146),.volume_bytes=((uint64_t)be32(raw+20)<<32)|be32(raw+24)};
-    if(be16(mdb)!=0x4244u || be16(mdb+10)!=0x100u ||
+    if(be16(mdb)!=0x4244u || (be32(raw+28)&&be16(mdb+10)!=0x100u) ||
        be16(mdb+14)!=3u || be16(mdb+28)!=HFS_FMT_HEAP/512u ||
        g->unit<4096u || g->unit>32768u || (g->unit&(g->unit-1u)) ||
        g->unit!=be32(mdb+20) || g->blocks!=be16(mdb+18) ||

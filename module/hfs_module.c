@@ -25,7 +25,7 @@ static uint32_t be32(const unsigned char *p)
 /* Classic HFS MDB is at partition-relative offset 1024. A wrapped HFS+
  * image has the classic BD signature but is not a classic HFS volume. */
 static int examine(const IfsFsHostRuntimeV2 *host,uint32_t *variant,
-                   IfsFsVolumeInfoV2 *details)
+                   IfsFsVolumeInfoV2 *details,int repair)
 {
     unsigned char mdb[512];
     uint64_t bitmap_start,allocation,physical,bitmap_end;
@@ -80,7 +80,7 @@ static int examine(const IfsFsHostRuntimeV2 *host,uint32_t *variant,
         if(!(map[index>>3u]&(unsigned char)(0x80u>>(index&7u))))
             ++verified_free;
     host->release(host->context,map);
-    if(verified_free!=free_blocks)
+    if(verified_free!=free_blocks&&!repair)
         return IFS_FS_CORRUPT;
     *variant=1u;
     if(details) {
@@ -89,7 +89,7 @@ static int examine(const IfsFsHostRuntimeV2 *host,uint32_t *variant,
         details->max_name_bytes=93u; /* 31 native characters, at most 3 UTF-8 bytes each */
         details->block_bytes=block_bytes;
         details->total_bytes=physical;
-        details->free_bytes=(uint64_t)free_blocks*block_bytes;
+        details->free_bytes=(uint64_t)verified_free*block_bytes;
     }
     return IFS_FS_OK;
 }
@@ -106,7 +106,7 @@ static int probe(const IfsFsHostRuntimeV2 *host, uint32_t *variant)
     if(rc!=IFS_FS_OK)return rc;
     if(pending){*variant=1u;return IFS_FS_OK;}
 #endif
-    return examine(host, variant, NULL);
+    return examine(host, variant, NULL,0);
 }
 /* Stable, non-recycled mount handles and independent per-volume B-tree
  * state. No pointer to caller stack data survives a successful mount. */
@@ -229,7 +229,10 @@ static int mount_volume(const IfsFsHostRuntimeV2 *host, void **volume,
     rc=hr_mount_prepare(host,&slot->reloc_state,&slot->mount_recovered);
     if(rc!=IFS_FS_OK)return release_mount(slot,rc);
 #endif
-    rc=examine(host,&variant,&measured);
+    rc=examine(host,&variant,&measured,0);
+#ifndef IFS_HFS_FIRMWARE_BUILD
+    if(rc==IFS_FS_CORRUPT&&writable){rc=examine(host,&variant,&measured,1);if(!rc)slot->mutation_fault=1;}
+#endif
     if (rc!=IFS_FS_OK) return release_mount(slot,rc);
     /* The Common V2 host structure is size-versioned. Copy only the
      * caller-supplied prefix; never read unowned extension bytes. */
@@ -240,6 +243,9 @@ static int mount_volume(const IfsFsHostRuntimeV2 *host, void **volume,
     slot->host.structure_bytes=(uint32_t)host_bytes;
     slot->info=measured;
     rc=hfs_catalogue_open_v2(&slot->host,&slot->catalog);
+#ifndef IFS_HFS_FIRMWARE_BUILD
+    if(rc==IFS_FS_CORRUPT&&writable){rc=hfs_catalogue_open_repair_v2(&slot->host,&slot->catalog);if(!rc)slot->mutation_fault=1;}
+#endif
     if (rc!=IFS_FS_OK) {
         slot->host=(IfsFsHostRuntimeV2){0};
         slot->info=(IfsFsVolumeInfoV2){0};
