@@ -10,11 +10,11 @@ Master Directory Block, allocation bitmap, extents overflow and catalog B-tree g
 
 ## 3. Common V2 implementation and capabilities
 
-The hosted module declares probe, mount, unmount, stat, directory enumeration, read and format. Mount reservation precedes initial media inspection. Hosted and freestanding reader qualifications are separate. The canonical entry point is `infiltrator_filesystem_api_v2`. Consumers must negotiate the actual profile and operation masks and use bounded, partition-relative host I/O. A source-level callback does not by itself establish that every format variant or host profile is qualified.
+The hosted module implements native probe, mount, namespace creation/removal/rename, file read/write/truncate, CNID-based handles, directory cursors, both forks, Finder metadata, volume names, allocation mapping, defragmentation, integrity checks, repair and formatting. Mount reservation precedes initial media inspection. Hosted and freestanding reader qualifications are separate. The canonical entry point is `infiltrator_filesystem_api_v2`. Consumers must negotiate the actual profile and operation masks and use bounded, partition-relative host I/O. A source-level callback does not by itself establish that every format variant or host profile is qualified.
 
 ## 4. Integrity, mutation, allocation and recovery
 
-Catalog and extent traversal must reject out-of-range records. Do not claim general namespace mutation, HFS Plus support, or physical BOOT acceptance from reader and format tests. For destructive operations, require the applicable exclusive writable host, durability contract and format-specific validation. Never silently substitute a kernel or FUSE driver or treat a rejected or unavailable operation as success. Preserve original disk-format semantics; relocation and recovery are separate from ordinary file I/O.
+Catalog and extent traversal must reject out-of-range records. Classic HFS namespace mutation uses native catalogue and extent-overflow B-trees. Repair reconstructs unambiguous ownership and reconnects disconnected records, refusing ambiguous cycles and overlapping extents. HFS Plus is a separate provider; physical BOOT and original-media qualification remain independent. For destructive operations, require the applicable exclusive writable host, durability contract and format-specific validation. Never silently substitute a kernel or FUSE driver or treat a rejected or unavailable operation as success. Preserve original disk-format semantics; relocation and recovery are separate from ordinary file I/O.
 
 ## 5. Build, installation and release
 

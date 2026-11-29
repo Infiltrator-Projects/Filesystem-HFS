@@ -1,30 +1,20 @@
-# Classic HFS Common V2 migration and firmware qualification
+# Classic HFS Common V2 implementation status
 
-The installed `/System/Filesystems/HFS.so` exports only Common V2. The
-same format-owned `native/hfs_catalog_v2.c` implements both the hosted
-and no-import freestanding UEFI reader, embedded byte-for-byte in the
-canonical shared object's `.infiltrator_boot` section. No V1 runtime
-adapter, Linux VFS driver, FUSE or filesystem-specific `.ko` is used.
+**Implementation complete — testing pending.**
 
-Implemented read-only operations include real HFS MDB/bitmap probing,
-independent sessions and stale-handle refusal, checked catalogue B-tree leaf
-traversal with genuine HFS key padding, recursive ASCII path resolution,
-directory enumeration, STAT, and data-fork READ through the source-owned
-native HFS allocation extents. A per-mount verified MSB-first allocation
-bitmap avoids repeated firmware reads. Host reads remain partition-relative,
-and bounds, corrupt records, unallocated extents and missing files fail with
-appropriate errors. No writes are advertised.
+Scope: canonical classic HFS, including the native 512-byte B-tree format and MacRoman collation. HFS Plus is not part of this provider.
 
-An external hfsutils formatter and copier build disposable real HFS volumes
-with binary file contents, verified through the public Common V2 interface.
-Tests cover valid media, corrupt MDB and catalog records, source-image
-nonmutation and BOOT's unmodified 0.1.77 validator against both installed
-DEB and CPU-native RUN modules. OVMF boots a genuine EFI-stub Linux kernel
-and initramfs via HFS.so, checks loaded bytes and a guest marker, and refuses
-corrupted source media. These checks must pass on the exact main commit before
-an immutable release is published.
+Implemented:
+- Native catalogue and extent-overflow traversal, recursive namespace, creation, removal, replacement rename, arbitrary-offset dense writes and truncation.
+- Dynamic catalogue and extents B-tree packing, allocation and growth, native thread records, directory valences and volume counters.
+- Both data and resource forks; Finder information, native type/creator, timestamps and flags; volume labels.
+- CNID-bound file handles and directory cursors, native busy-object deletion protection, sync.
+- Native formatting from floppy-sized to large classic HFS geometries; allocation mapping and native defragmentation of both forks.
+- Ownership and catalogue integrity checks, repair-only mount for coherent damaged geometries, missing allocation-bit reconstruction, leaked allocation reclamation and unambiguous orphan reconnection. Ambiguous cross-links or cycles are rejected rather than guessed.
+- Shared native hosted and freestanding reader. No kernel VFS, FUSE, external production formatter or retired Common ABI.
 
-Known unsupported classic-HFS features are non-ASCII MacRoman path
-conversion/case folding and file/catalogue extent-overflow records. These
-return UNSUPPORTED rather than missing-file false success. Historical HFS
-worker/fixtures remain only in non-installed regression targets.
+Classic HFS has no native POSIX ownership, general hardlinks, symlinks, sparse extents, journal or snapshots. These are not missing features. Extent-overflow bootstrap uses the extent file's three MDB descriptors, as required by the classic Linux HFS profile. Provider-created legacy relocation redo is preserved where explicitly identified; foreign boot blocks are never overwritten by relocation.
+
+Programming revision: `e590bf16575fc780411de5a25293336f800e14ba`. Hosted and freestanding workflows passed at that revision. Release qualification and independent original-media, destructive repair and boundary-geometry verification are separate; this record does not claim a new release or unrestricted recovery of arbitrary damage.
+
+The installed /System/Filesystems/HFS.so exports only Common V2. Existing hfsutils corpus and OVMF tests remain qualification evidence, not a substitute for canonical interoperability testing.
