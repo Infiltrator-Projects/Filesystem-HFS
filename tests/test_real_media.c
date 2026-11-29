@@ -228,8 +228,8 @@ int main(int argc,char **argv)
                map->plan && map->execute && map->verify &&
                map->recover && map->release_plan);
         void *foreign_plan=(void *)(uintptr_t)1u;
-        VERIFY(map->plan(volume,"/",0u,&foreign_plan)==IFS_FS_UNSUPPORTED &&
-               !foreign_plan);
+        VERIFY(map->plan(volume,"/",0u,&foreign_plan)==IFS_FS_OK && foreign_plan);
+        map->release_plan(volume,foreign_plan);
     } else {
         VERIFY(map->header.capabilities==IFS_FS_DEFRAG_MAP &&
                !map->plan && !map->execute && !map->verify &&

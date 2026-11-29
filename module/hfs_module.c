@@ -387,47 +387,8 @@ static uint32_t format_key(uint8_t *p,uint32_t parent,const char *name,uint32_t 
     memcpy(p+7,name,n);
     return (8u+n)&~1u;
 }
-/* Native bounded HFS mutation. All catalogue keys and allocation extents
- * are real on-disk HFS records. This is not a fixture-specific API: callers
- * create arbitrary supported flat-root names and append opaque bytes.
- *
- * Only the formatter's single-allocation-block catalogue, inline extents,
- * empty extent-overflow tree and root directory are writable. Reject other
- * layouts rather than attempt unqualified B-tree growth or repair.
- */
-enum { HFS_MUT_FILES=24u, HFS_MUT_RECORDS=HFS_MUT_FILES+2u };
-typedef struct { uint8_t data[144]; uint32_t length,offset; } HfsRecord;
-typedef struct {
-    HfsMount *slot;
-    uint8_t mdb[512],oldmdb[512];
-    uint8_t bitmap[HFS_FMT_BITMAP],oldbitmap[HFS_FMT_BITMAP];
-    uint8_t *tree,*oldtree;
-    uint32_t unit,blocks,count,bitmap_bytes;
-    HfsRecord records[HFS_MUT_RECORDS];
-} HfsMutation;
-
-static uint32_t record_key_bytes(const HfsRecord *r)
-{return ((uint32_t)r->data[0]+2u)&~1u;}
-static uint8_t *record_value(HfsRecord *r)
-{return r->data+record_key_bytes(r);}
 static int used_block(const uint8_t *map,uint32_t b)
 {return (map[b/8u] & (uint8_t)(0x80u>>(b%8u)))!=0u;}
-static int name_supported(const char *name,uint32_t n)
-{
-    if(!n || n>31u)return 0;
-    for(uint32_t i=0;i<n;++i)
-        if(!((name[i]>='A' && name[i]<='Z') ||
-             (name[i]>='0' && name[i]<='9') || name[i]=='.'))
-            return 0;
-    return !(n==1u && name[0]=='.') &&
-           !(n==2u && name[0]=='.' && name[1]=='.');
-}
-static int compare_name(const HfsRecord *r,const char *name,uint32_t n)
-{
-    const uint32_t rn=r->data[6], common=rn<n?rn:n;
-    int c=memcmp(r->data+7u,name,common);
-    return c?c:rn<n?-1:rn>n?1:0;
-}
 static int append_record(uint8_t *node,uint32_t *offset,uint32_t ordinal,
                          const uint8_t *record,uint32_t bytes)
 {
@@ -439,201 +400,10 @@ static int append_record(uint8_t *node,uint32_t *offset,uint32_t ordinal,
     store16(node+508u-2u*ordinal,*offset);
     return IFS_FS_OK;
 }
-/* Repack the small catalogue into real ordered leaf records and, when
- * necessary, a depth-two index. A classic index key has the fixed maximum
- * key length; its actual Pascal name length remains in the key itself. */
-static int rebuild_catalogue(HfsMutation *m)
-{
-    uint32_t starts[HFS_MUT_RECORDS],counts[HFS_MUT_RECORDS],leaves=0u;
-    uint32_t i=0u;
-    while(i<m->count) {
-        uint32_t at=14u,n=0u;
-        starts[leaves]=i;
-        while(i<m->count && at+m->records[i].length<=512u-2u*(n+2u)) {
-            at+=m->records[i++].length;++n;
-        }
-        if(!n)return IFS_FS_NO_SPACE;
-        counts[leaves++]=n;
-    }
-    const uint32_t first=leaves==1u?1u:2u,used=first+leaves;
-    const uint32_t nodes=m->unit/512u;
-    if(used>nodes)return IFS_FS_NO_SPACE;
-    memset(m->tree,0,m->unit);
-    format_tree(m->tree,nodes,1);
-    store16(m->tree+14u,leaves==1u?1u:2u);
-    store32(m->tree+16u,1u);
-    store32(m->tree+20u,m->count);
-    store32(m->tree+24u,first);
-    store32(m->tree+28u,used-1u);
-    store32(m->tree+40u,nodes-used);
-    memset(m->tree+248u,0,256u);
-    for(uint32_t b=0u;b<used;++b)
-        m->tree[248u+b/8u]|=(uint8_t)(0x80u>>(b%8u));
-    uint32_t index_at=14u;
-    uint8_t *index=m->tree+512u;
-    if(leaves>1u) {
-        index[8]=0u;index[9]=2u;store16(index+10u,leaves);
-    }
-    for(uint32_t l=0u;l<leaves;++l) {
-        const uint32_t number=first+l;
-        uint8_t *node=m->tree+number*512u;
-        store32(node,l+1u<leaves?number+1u:0u);
-        /* The previous leaf belongs to bLink (offset 4), not fLink. */
-        store32(node+4u,l?number-1u:0u);
-        node[8]=0xffu;node[9]=1u;
-        store16(node+10u,counts[l]);
-        uint32_t at=14u;
-        for(uint32_t j=0u;j<counts[l];++j) {
-            HfsRecord *r=&m->records[starts[l]+j];
-            int rc=append_record(node,&at,j,r->data,r->length);
-            if(rc!=IFS_FS_OK)return rc;
-        }
-        if(leaves>1u) {
-            uint8_t key[42]={0};
-            HfsRecord *r=&m->records[starts[l]];
-            memcpy(key,r->data,record_key_bytes(r));
-            key[0]=37u;store32(key+38u,number);
-            int rc=append_record(index,&index_at,l,key,sizeof(key));
-            if(rc!=IFS_FS_OK)return rc;
-        }
-    }
-    return IFS_FS_OK;
-}
-static void mutation_free(HfsMutation *m)
-{
-    const IfsFsHostRuntimeV2 *h=&m->slot->host;
-    if(m->oldtree)h->release(h->context,m->oldtree);
-    if(m->tree)h->release(h->context,m->tree);
-}
-static int mutation_load(HfsMutation *m,HfsMount *slot)
-{
-    m->slot=slot;
-    const IfsFsHostRuntimeV2 *h=&slot->host;
-    const HfsCatalogueV2 *v=&slot->catalog;
-    if(slot->mutation_fault)return IFS_FS_IO_ERROR;
-    m->unit=v->allocation_bytes;m->blocks=v->allocation_blocks;
-    m->bitmap_bytes=v->bitmap_bytes;
-    if(v->allocation_start!=HFS_FMT_HEAP || m->unit<4096u ||
-       m->unit>32768u || (m->unit&(m->unit-1u)) ||
-       v->catalogue_size!=m->unit || v->node_bytes!=512u ||
-       v->catalogue_extents[0].block_start!=1u ||
-       v->catalogue_extents[0].block_count!=1u ||
-       v->catalogue_extents[1].block_count || v->catalogue_extents[2].block_count ||
-       m->bitmap_bytes>HFS_FMT_BITMAP)return IFS_FS_UNSUPPORTED;
-    int rc=ifs_fs_host_read_bytes_v2(h,1024u,m->oldmdb,sizeof(m->oldmdb));
-    if(rc!=IFS_FS_OK)return rc;
-    rc=ifs_fs_host_read_bytes_v2(h,h->volume_bytes-1024u,m->mdb,sizeof(m->mdb));
-    if(rc!=IFS_FS_OK)return rc;
-    if(memcmp(m->mdb,m->oldmdb,sizeof(m->mdb)) ||
-       be16(m->mdb+10u)!=0x100u || be16(m->mdb+14u)!=3u ||
-       be32(m->mdb+130u)!=m->unit || be16(m->mdb+134u)!=0u ||
-       be16(m->mdb+136u)!=1u || be16(m->mdb+138u) || be16(m->mdb+140u) ||
-       be16(m->mdb+142u) || be16(m->mdb+144u))
-        return IFS_FS_UNSUPPORTED;
-    m->oldtree=h->allocate(h->context,m->unit);
-    m->tree=h->allocate(h->context,m->unit);
-    if(!m->oldtree || !m->tree)return IFS_FS_NO_MEMORY;
-    rc=ifs_fs_host_read_bytes_v2(h,HFS_FMT_HEAP+m->unit,m->oldtree,m->unit);
-    if(rc!=IFS_FS_OK)return rc;
-    rc=ifs_fs_host_read_bytes_v2(h,HFS_FMT_HEAP,m->tree,m->unit);
-    if(rc!=IFS_FS_OK)return rc;
-    /* The formatter's empty overflow tree must remain byte-identical. */
-    uint8_t empty[512];format_tree(empty,m->unit/512u,0);
-    if(memcmp(empty,m->tree,512u))return IFS_FS_UNSUPPORTED;
-    for(uint32_t j=512u;j<m->unit;++j)
-        if(m->tree[j])return IFS_FS_UNSUPPORTED;
-    rc=ifs_fs_host_read_bytes_v2(h,1536u,m->oldbitmap,HFS_FMT_BITMAP);
-    if(rc!=IFS_FS_OK)return rc;
-    memcpy(m->bitmap,m->oldbitmap,sizeof(m->bitmap));
-    uint8_t expected[HFS_FMT_BITMAP]={0};
-    expected[0]=0xc0u;
-    const uint32_t nodes=m->unit/512u;
-    uint32_t next=v->first_leaf,previous=0u,files=0u,free_count=0u;
-    if(!next)return IFS_FS_CORRUPT;
-    for(uint32_t visited=0u;next;++visited) {
-        if(visited>=nodes || next>=nodes)return IFS_FS_CORRUPT;
-        const uint8_t *node=m->oldtree+next*512u;
-        uint32_t n=be16(node+10u);
-        if(!n || n>248u || node[8]!=0xffu || node[9]!=1u ||
-           be32(node+4u)!=previous)return IFS_FS_CORRUPT;
-        for(uint32_t j=0u;j<n;++j) {
-            uint32_t from=be16(node+510u-2u*j),to=be16(node+508u-2u*j);
-            if(m->count>=HFS_MUT_RECORDS || from<14u || to<=from ||
-               to>512u-2u*(n+1u) || to-from>sizeof(m->records[0].data) ||
-               to-from<8u)return IFS_FS_UNSUPPORTED;
-            HfsRecord *r=&m->records[m->count];
-            r->length=to-from;r->offset=next*512u+from;
-            memcpy(r->data,node+from,r->length);
-            uint32_t key=record_key_bytes(r),parent=be32(r->data+2u),nl=r->data[6];
-            if(nl>31u || r->data[0]!=6u+nl || key>=r->length)
-                return IFS_FS_CORRUPT;
-            uint8_t *d=record_value(r);
-            if(m->count==0u) {
-                if(parent!=1u || d[0]!=1u || r->length-key!=70u ||
-                   be32(d+6u)!=2u || nl!=m->mdb[36] ||
-                   memcmp(r->data+7u,m->mdb+37u,nl))return IFS_FS_UNSUPPORTED;
-            } else if(m->count==1u) {
-                if(parent!=2u || nl || d[0]!=3u || r->length-key!=46u ||
-                   be32(d+10u)!=1u || d[14]!=m->mdb[36] ||
-                   memcmp(d+15u,m->mdb+37u,d[14]))return IFS_FS_UNSUPPORTED;
-            } else {
-                if(parent!=2u || d[0]!=2u || r->length-key!=102u ||
-                   !name_supported((const char *)r->data+7u,nl) ||
-                   be32(d+20u)<16u || be32(d+20u)>=be32(m->mdb+30u) ||
-                   be16(d+34u) || be32(d+36u) || be32(d+40u))
-                    return IFS_FS_UNSUPPORTED;
-                if(m->count>2u && compare_name(&m->records[m->count-1u],
-                   (const char *)r->data+7u,nl)>=0)return IFS_FS_CORRUPT;
-                for(uint32_t k=2u;k<m->count;++k)
-                    if(be32(record_value(&m->records[k])+20u)==be32(d+20u))
-                        return IFS_FS_CORRUPT;
-                uint32_t total=0u;int ended=0;
-                for(uint32_t k=0u;k<3u;++k) {
-                    uint32_t b=be16(d+74u+4u*k),len=be16(d+76u+4u*k);
-                    if(!len){if(b)return IFS_FS_CORRUPT;ended=1;continue;}
-                    if(ended || b<2u || b>=m->blocks || len>m->blocks-b)
-                        return IFS_FS_CORRUPT;
-                    for(uint32_t x=b;x<b+len;++x) {
-                        if(used_block(expected,x))return IFS_FS_CORRUPT;
-                        expected[x/8u]|=(uint8_t)(0x80u>>(x%8u));
-                    }
-                    total+=len;
-                }
-                if((uint64_t)total*m->unit!=be32(d+30u) ||
-                   ((uint64_t)be32(d+26u)+m->unit-1u)/m->unit!=total ||
-                   be16(d+24u)!=be16(d+74u))return IFS_FS_CORRUPT;
-                ++files;
-            }
-            ++m->count;
-        }
-        previous=next;next=be32(node);
-    }
-    if(m->count<2u || files!=be16(m->mdb+12u) ||
-       files!=be32(m->mdb+84u) ||
-       files!=be16(record_value(&m->records[0])+4u))return IFS_FS_CORRUPT;
-    for(uint32_t b=0u;b<m->blocks;++b) {
-        int present=used_block(m->bitmap,b);
-        if(present!=used_block(expected,b))return IFS_FS_UNSUPPORTED;
-        if(!present)++free_count;
-    }
-    if(free_count!=be16(m->mdb+34u))return IFS_FS_CORRUPT;
-    /* Refuse foreign or inconsistent index structures before any mutation.
-     * Rebuilding the exact supported catalogue is also a structural oracle. */
-    rc=rebuild_catalogue(m);
-    if(rc!=IFS_FS_OK)return rc;
-    return memcmp(m->tree,m->oldtree,m->unit)?IFS_FS_UNSUPPORTED:IFS_FS_OK;
-}
 static uint32_t mutation_time(const IfsFsHostRuntimeV2 *h)
 {
     uint64_t seconds=h->realtime_ns?h->realtime_ns(h->context)/1000000000ull:0u;
     return seconds<=UINT32_MAX-2082844800u?(uint32_t)seconds+2082844800u:2082844800u;
-}
-static int root_name(const char *path,const char **name,uint32_t *n)
-{
-    if(!path || path[0]!='/')return IFS_FS_INVALID;
-    *name=path+1;size_t len=strlen(*name);
-    if(len>31u || !name_supported(*name,(uint32_t)len))return IFS_FS_UNSUPPORTED;
-    *n=(uint32_t)len;return IFS_FS_OK;
 }
 #include "hfs_native_mutation.h"
 
@@ -649,12 +419,13 @@ static int allocation_map(void *volume,uint64_t first,IfsFsAllocationRangeV2 *ra
     if(rc!=IFS_FS_OK)return rc;
     if(!ranges||!capacity||first>slot->host.volume_bytes)
         return release_mount(slot,IFS_FS_INVALID);
-    if(slot->reloc_state!=1u || slot->mutation_fault)
-        return release_mount(slot,IFS_FS_UNSUPPORTED);
-    HfsMutation m={0};
-    rc=mutation_load(&m,slot);
+    if(slot->reloc_state==2u||slot->mutation_fault)
+        return release_mount(slot,IFS_FS_BUSY);
+    Hx *x=slot->host.allocate(slot->host.context,sizeof(*x));
+    if(!x)return release_mount(slot,IFS_FS_NO_MEMORY);
+    memset(x,0,sizeof(*x));rc=hx_load(x,slot);
     if(rc!=IFS_FS_OK)goto done;
-    uint64_t base=slot->catalog.allocation_start,end=base+(uint64_t)m.blocks*m.unit,
+    uint64_t base=slot->catalog.allocation_start,end=base+(uint64_t)x->blocks*x->unit,
              limit=slot->host.volume_bytes,at=first;
     if(end>limit){rc=IFS_FS_CORRUPT;goto done;}
     if(at==limit){rc=IFS_FS_END;goto done;}
@@ -664,18 +435,18 @@ static int allocation_map(void *volume,uint64_t first,IfsFsAllocationRangeV2 *ra
         if(at<base){next=base;state=IFS_FS_SPACE_RESERVED;}
         else if(at>=end){next=limit;state=IFS_FS_SPACE_RESERVED;}
         else {
-            uint32_t block=(uint32_t)((at-base)/m.unit);
-            int used=used_block(m.bitmap,block);
+            uint32_t block=(uint32_t)((at-base)/x->unit);
+            int used=used_block(x->map,block);
             state=used?IFS_FS_SPACE_ALLOCATED:IFS_FS_SPACE_FREE;
             ++block;
-            while(block<m.blocks && used_block(m.bitmap,block)==used)++block;
-            next=base+(uint64_t)block*m.unit;
+            while(block<x->blocks && used_block(x->map,block)==used)++block;
+            next=base+(uint64_t)block*x->unit;
         }
         ranges[(*written)++]=(IfsFsAllocationRangeV2){at,next-at,state,0u};
         at=next;
     }
 done:
-    mutation_free(&m);
+    hx_dispose(x);slot->host.release(slot->host.context,x);
     if(rc!=IFS_FS_OK)*written=0u;
     return release_mount(slot,rc);
 }
@@ -752,7 +523,7 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
     store32(mdb+130,unit);store16(mdb+136,1u);
     store32(mdb+146,unit);store16(mdb+150,1u);store16(mdb+152,1u);
     if(h->logical_sector_bytes<=1024u) {
-        HrGeometry geometry={unit,blocks,now,h->volume_bytes};
+        HrGeometry geometry={.unit=unit,.blocks=blocks,.created=now,.catalogue_size=unit,.volume_bytes=h->volume_bytes};
         rc=hr_journal_write(h,&geometry,NULL);
         if(rc!=IFS_FS_OK)goto done;
     }

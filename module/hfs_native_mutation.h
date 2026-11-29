@@ -4,7 +4,7 @@
  * Repack native 512-byte B-trees at arbitrary depth; extend their
  * allocation forks through the same native allocator used by files.
  */
-typedef struct {uint8_t raw[144];uint32_t len;} HxRec;
+typedef struct {uint8_t raw[144];uint32_t len,offset;} HxRec;
 typedef struct {HxRec *r;uint32_t n,cap;} HxRecords;
 typedef struct {HfsExtentV2 *e;uint32_t n,cap,blocks;} HxFork;
 typedef struct HxPatch {struct HxPatch *prev,*next,*hash;uint64_t at;uint8_t bytes[];} HxPatch;
@@ -194,7 +194,7 @@ static int hx_loadtree(Hx *x,HxFork *f,HxRecords *records,int cat,uint32_t logic
             uint32_t a=be16(node+510-2*j),b=be16(node+508-2*j);
             HxRec r={0};
             if(a<14||b<=a||b>512-2*(n+1)||b-a>sizeof(r.raw)||b-a<8)return IFS_FS_CORRUPT;
-            r.len=b-a;memcpy(r.raw,node+a,r.len);
+            r.len=b-a;r.offset=cur*512u+a+((node[a]+2u)&~1u);memcpy(r.raw,node+a,r.len);
             uint32_t key=hx_key(&r);
             if(key>=r.len)return IFS_FS_CORRUPT;
             if(cat){
@@ -387,12 +387,6 @@ static int hx_commit(Hx *x)
     if(be32(x->mdb+70)==UINT32_MAX)return IFS_FS_NO_SPACE;
     store32(x->mdb+70,be32(x->mdb+70)+1);
     uint8_t dirty[512];memcpy(dirty,x->oldmdb,512);store16(dirty+10,be16(dirty+10)&~0x100u);
-    /* A previous formatter's private relocation marker is not a
-     * canonical HFS requirement. Retire it only if this transaction
-     * changes its fixed catalogue geometry. */
-    int retire=v->reloc_state==1u&&(be32(x->mdb+146)!=x->unit||
-        be16(x->mdb+150)!=1||be16(x->mdb+152)!=1||be16(x->mdb+156)||be16(x->mdb+160));
-    if(retire)rc=hx_stage(x,0,NULL,128);
     if(!rc)rc=hx_stage(x,x->mapat,x->map,x->mapbytes);
     if(!rc)rc=hx_stage(x,x->alt,x->mdb,512);
     if(!rc)rc=hx_stage(x,1024,x->mdb,512);
@@ -419,7 +413,6 @@ static int hx_commit(Hx *x)
     if(rc){v->mutation_fault=1;return rc;}
     hfs_catalogue_close_v2(&v->catalog);v->catalog=refreshed;
     v->info.free_bytes=(uint64_t)free*x->unit;
-    if(retire)v->reloc_state=0;
     return IFS_FS_OK;
 }
 static HxRec *hx_find(Hx *x,uint32_t parent,const uint8_t *name,uint32_t n)
