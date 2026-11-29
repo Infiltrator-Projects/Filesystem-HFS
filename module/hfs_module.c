@@ -111,7 +111,9 @@ static int probe(const IfsFsHostRuntimeV2 *host, uint32_t *variant)
 /* Stable, non-recycled mount handles and independent per-volume B-tree
  * state. No pointer to caller stack data survives a successful mount. */
 #define HFS_MAX_MOUNTS 32u
+typedef struct HxHandle {struct HxHandle *next;uintptr_t token;uint32_t id,flags,index;unsigned dir;} HxHandle;
 typedef struct {
+    HxHandle *handles;
     uintptr_t token;
     unsigned busy, writable, mutation_fault, reloc_state;
     void *reloc_plan;
@@ -265,6 +267,7 @@ static int unmount_volume(void *volume)
     int rc=acquire_mount(volume,&slot);
     if (rc!=IFS_FS_OK) return rc;
     #ifndef IFS_HFS_FIRMWARE_BUILD
+    if(slot->handles)return release_mount(slot,IFS_FS_BUSY);
     hr_drop_plan(slot);
     #endif
     hfs_catalogue_close_v2(&slot->catalog);
@@ -409,6 +412,7 @@ static uint32_t mutation_time(const IfsFsHostRuntimeV2 *h)
 
 #include "hfs_relocation.h"
 #include "hfs_metadata.h"
+#include "hfs_handles.h"
 /* Validate the complete supported native catalogue and bitmap before
  * exposing allocator space, including the partition's non-data regions. */
 static int allocation_map(void *volume,uint64_t first,IfsFsAllocationRangeV2 *ranges,
@@ -613,6 +617,7 @@ static const IfsFsGroupHeaderV2 *query(
     if(id==IFS_FS_GROUP_DEFRAG)return &defrag_ops.header;
 #ifndef IFS_HFS_FIRMWARE_BUILD
     if(id==IFS_FS_GROUP_ALLOCATION)return &allocation_group.header;
+    if(id==IFS_FS_GROUP_HANDLES)return &hx_handles_ops.header;
     if(id==IFS_FS_GROUP_METADATA)return &hx_metadata_ops.header;
     if(id==IFS_FS_GROUP_STREAMS)return &hx_stream_ops.header;
     if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &hx_format_ops.header;
@@ -634,7 +639,7 @@ static const IfsFsModuleApiV2 api={
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME)|
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_DEFRAG)
 #ifndef IFS_HFS_FIRMWARE_BUILD
-                |IFS_FS_GROUP_BIT(IFS_FS_GROUP_ALLOCATION)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_METADATA)|
+                |IFS_FS_GROUP_BIT(IFS_FS_GROUP_ALLOCATION)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_HANDLES)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_METADATA)|
                  IFS_FS_GROUP_BIT(IFS_FS_GROUP_STREAMS)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE)
 #endif
                 ,

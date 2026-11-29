@@ -467,6 +467,8 @@ static int hx_counts(Hx *x)
 static int hx_erase(Hx *x,uint32_t id)
 {
     HxRec *r=hx_byid(x,id);if(!r||id==2)return IFS_FS_INVALID;
+    /* Classic HFS denies deletion of an open object. Preserve its native CNID. */
+    for(HxHandle *h=x->v->handles;h;h=h->next)if(h->id==id)return IFS_FS_BUSY;
     uint8_t *d=hx_value(r);
     if(d[0]==1){for(uint32_t i=0;i<x->cat.n;++i)if(be32(x->cat.r[i].raw+2)==id&&hx_value(&x->cat.r[i])[0]<=2)return IFS_FS_ACCESS;}
     if(d[0]==2){
@@ -530,10 +532,9 @@ static int hx_rename(Hx *x,const char *from,const char *to)
     rc=hx_insert(x,&x->cat,&rec,1);if(!rc)rc=hx_thread(x,id,parent,name,n,dir);
     return rc?rc:hx_counts(x);
 }
-static int hx_data(Hx *x,const char *path,unsigned resource,uint64_t offset,const void *data,uint32_t bytes,int truncate)
+static int hx_data_rec(Hx *x,HxRec *r,unsigned resource,uint64_t offset,const void *data,uint32_t bytes,int truncate)
 {
-    uint8_t name[31];uint32_t parent,n;HxRec *r;
-    int rc=hx_path(x,path,0,&parent,name,&n,&r);if(rc)return rc;
+    int rc;
     uint8_t *d=hx_value(r);if(d[0]!=2)return IFS_FS_INVALID;
     if(d[2]&1)return IFS_FS_ACCESS;
     unsigned l=resource?36:26,p=resource?40:30,e=resource?86:74,start=resource?34:24;
@@ -556,6 +557,11 @@ static int hx_data(Hx *x,const char *path,unsigned resource,uint64_t offset,cons
     if(!rc)rc=hx_putfork(x,be32(d+20),resource?255u:0u,d+e,&f);
     if(!rc){store32(d+l,size);store32(d+p,f.blocks*x->unit);store16(d+start,f.n?f.e[0].block_start:0);store32(d+48,mutation_time(&x->v->host));}
     hx_fork_free(x,&f);return rc;
+}
+static int hx_data(Hx *x,const char *path,unsigned resource,uint64_t offset,const void *data,uint32_t bytes,int truncate)
+{
+    uint8_t name[31];uint32_t parent,n;HxRec *r;
+    int rc=hx_path(x,path,0,&parent,name,&n,&r);return rc?rc:hx_data_rec(x,r,resource,offset,data,bytes,truncate);
 }
 static int writable_profile(HfsMount *slot)
 {
