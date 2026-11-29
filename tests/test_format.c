@@ -179,7 +179,7 @@ int main(int argc,char **argv)
           info.free_bytes==info.total_bytes-2u*4096u);
     char label[28],tiny[2]={'X','X'};
     uint32_t label_bytes=UINT32_MAX;
-    CHECK(vol->label && !vol->set_label &&
+    CHECK(vol->label && vol->set_label &&
           vol->label(mount,label,sizeof(label),&label_bytes)==IFS_FS_OK &&
           label_bytes==9u && !strcmp(label,"NativeHFS"));
     CHECK(vol->label(mount,tiny,sizeof(tiny),&label_bytes)==IFS_FS_NO_SPACE &&
@@ -190,6 +190,24 @@ int main(int argc,char **argv)
     CHECK(core->unmount(mount)==IFS_FS_OK);
     CHECK(core->mount(&h,&mount,&info)==IFS_FS_OK && mount);
     CHECK(core->create && core->write);
+    {
+        const IfsFsStreamsOpsV2 *streams=(const void*)ifs_fs_group_v2(api,IFS_FS_GROUP_STREAMS);
+        const IfsFsMetadataOpsV2 *metadata=(const void*)ifs_fs_group_v2(api,IFS_FS_GROUP_METADATA);
+        char buf[32];uint32_t n=0;uint64_t errors=99;
+        CHECK(core->create(mount,"/Folder",IFS_FS_ENTRY_DIRECTORY)==IFS_FS_OK);
+        CHECK(core->create(mount,"/Folder/caf\xc3\xa9",IFS_FS_ENTRY_FILE)==IFS_FS_OK);
+        CHECK(core->write(mount,"/Folder/CAF\xc3\x89",5,"DATA",4)==IFS_FS_OK);
+        CHECK(core->read(mount,"/Folder/caf\xc3\xa9",0,buf,9)==IFS_FS_OK && !memcmp(buf,"\0\0\0\0\0DATA",9));
+        CHECK(streams && streams->write(mount,"/Folder/caf\xc3\xa9","com.apple.ResourceFork",0,"RSRC",4,&n)==IFS_FS_OK && n==4);
+        CHECK(streams->read(mount,"/Folder/caf\xc3\xa9","com.apple.ResourceFork",0,buf,sizeof buf,&n)==IFS_FS_OK && n==4&&!memcmp(buf,"RSRC",4));
+        CHECK(metadata && metadata->set_xattr(mount,"/Folder/caf\xc3\xa9","hfs.type","TEXT",4,0)==IFS_FS_OK);
+        CHECK(metadata->get_xattr(mount,"/Folder/caf\xc3\xa9","hfs.type",buf,sizeof buf,&n)==IFS_FS_OK && n==4&&!memcmp(buf,"TEXT",4));
+        CHECK(core->rename(mount,"/Folder/caf\xc3\xa9","/Other")==IFS_FS_OK);
+        CHECK(core->truncate(mount,"/Other",1)==IFS_FS_OK);
+        CHECK(core->remove(mount,"/Other")==IFS_FS_OK);
+        CHECK(core->remove(mount,"/Folder")==IFS_FS_OK);
+        CHECK(vol->check(mount,0,&errors)==IFS_FS_OK && !errors);
+    }
     unsigned char payload[8192],readback[8192];
     for(unsigned i=0;i<sizeof(payload);++i)payload[i]=(unsigned char)(i*31u+7u);
     for(unsigned file=0;file<16u;++file) {

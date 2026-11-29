@@ -12,6 +12,7 @@ typedef struct {uint8_t bytes[512];uint32_t first;} HxNode;
 typedef struct {HxNode *nodes;uint32_t n,cap,root,first,last,depth;} HxTree;
 typedef struct {
     HfsMount *v;uint32_t unit,blocks,mapbytes,sector;
+    uint64_t errors;int repair_mode;
     uint64_t base,mapat,alt;
     uint8_t mdb[512],oldmdb[512],oldalt[512],*map,*owned;
     HxRecords cat,ext;
@@ -231,7 +232,6 @@ static int hx_load(Hx *x,HfsMount *slot)
     x->alt=slot->host.volume_bytes-1024;
     int rc=hx_read(x,1024,x->oldmdb,512);if(rc)return rc;
     memcpy(x->mdb,x->oldmdb,512);
-    if(be16(x->mdb+10)&0x8080u)return IFS_FS_ACCESS; /* hardware/software lock */
     x->mapat=(uint64_t)be16(x->mdb+14)*512;
     rc=hx_read(x,x->alt,x->oldalt,512);if(rc)return rc;
     x->map=hx_alloc(x,x->mapbytes);x->owned=hx_alloc(x,x->mapbytes);
@@ -261,7 +261,13 @@ static int hx_load(Hx *x,HfsMount *slot)
             for(uint32_t j=0;j<n;++j){if(hx_bit(x->owned,z+j))return IFS_FS_CORRUPT;hx_set(x->owned,z+j,1);}
         }
     }
-    for(uint32_t b=0;b<x->blocks;++b)if(hx_bit(x->map,b)!=hx_bit(x->owned,b))return IFS_FS_CORRUPT;
+    for(uint32_t b=0;b<x->blocks;++b){
+        if(hx_bit(x->map,b)==hx_bit(x->owned,b))continue;
+        ++x->errors;
+        if(!x->repair_mode)return IFS_FS_CORRUPT;
+        if(hx_bit(x->owned,b))return IFS_FS_CORRUPT;
+        hx_set(x->map,b,0); /* verified unowned leaked allocation */
+    }
     HxRec *root=hx_byid(x,2);if(!root||hx_value(root)[0]!=1)return IFS_FS_CORRUPT;
     return IFS_FS_OK;
 }
@@ -381,6 +387,7 @@ static int hx_rebuild(Hx *x)
 static int hx_commit(Hx *x)
 {
     HfsMount *v=x->v;const IfsFsHostRuntimeV2 *h=&v->host;
+    if(be16(x->oldmdb+10)&0x8080u)return IFS_FS_ACCESS;
     int rc=hx_rebuild(x);if(rc)return rc;
     uint32_t free=0;for(uint32_t b=0;b<x->blocks;++b)if(!hx_bit(x->map,b))++free;
     store16(x->mdb+34,free);store32(x->mdb+6,mutation_time(h));
@@ -461,7 +468,7 @@ static int hx_erase(Hx *x,uint32_t id)
 {
     HxRec *r=hx_byid(x,id);if(!r||id==2)return IFS_FS_INVALID;
     uint8_t *d=hx_value(r);
-    if(d[0]==1&&be16(d+4))return IFS_FS_ACCESS;
+    if(d[0]==1){for(uint32_t i=0;i<x->cat.n;++i)if(be32(x->cat.r[i].raw+2)==id&&hx_value(&x->cat.r[i])[0]<=2)return IFS_FS_ACCESS;}
     if(d[0]==2){
         if(d[2]&1)return IFS_FS_ACCESS;
         for(unsigned resource=0;resource<2;++resource){
@@ -553,7 +560,7 @@ static int hx_data(Hx *x,const char *path,unsigned resource,uint64_t offset,cons
 static int writable_profile(HfsMount *slot)
 {
     Hx *x=slot->host.allocate(slot->host.context,sizeof(*x));if(!x)return IFS_FS_NO_MEMORY;
-    memset(x,0,sizeof(*x));int rc=hx_load(x,slot);hx_dispose(x);slot->host.release(slot->host.context,x);return rc;
+    memset(x,0,sizeof(*x));int rc=hx_load(x,slot);if(!rc&&(be16(x->mdb+10)&0x8080u))rc=IFS_FS_ACCESS;hx_dispose(x);slot->host.release(slot->host.context,x);return rc;
 }
 static int hx_operation(void *volume,const char *path,const char *other,uint32_t op,uint64_t offset,const void *data,uint32_t bytes)
 {

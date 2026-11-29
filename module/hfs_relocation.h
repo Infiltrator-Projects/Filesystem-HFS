@@ -287,7 +287,9 @@ static int hr_plan(void *volume,const char *path,uint32_t policy,void **out)
             HrFile *move=&p->file[p->count++];memset(move,0,sizeof(*move));
             move->cnid=id;move->offset=r->offset;move->size=bytes;move->count=f.blocks;move->resource=resource;
             move->reserve=policy?(f.blocks+9u)/10u:0u;
-            if(f.n<=3)for(uint32_t k=0;k<f.n;++k){move->start[k]=(uint16_t)f.e[k].block_start;move->length[k]=(uint16_t)f.e[k].block_count;}
+            uint32_t total=0;unsigned off=resource?86u:74u;
+            for(unsigned k=0;k<3;++k){move->start[k]=be16(d+off+4*k);move->length[k]=be16(d+off+4*k+2);total+=move->length[k];}
+            if(total!=f.blocks){memset(move->start,0,sizeof(move->start));memset(move->length,0,sizeof(move->length));}
             uint32_t run=0;
             for(;cursor<x->blocks;++cursor){
                 if(hx_cancel(x)){rc=IFS_FS_BUSY;break;}
@@ -320,7 +322,7 @@ static int hr_general_move(HfsMount *slot,const HrFile *move)
     rc=hx_file_fork(x,d,move->resource,&old);if(rc)goto done;
     if(old.blocks!=move->count||move->target>=x->blocks||move->count+move->reserve>x->blocks-move->target){rc=IFS_FS_CORRUPT;goto done;}
     for(uint32_t i=0;i<move->count+move->reserve;++i)if(hx_bit(x->map,move->target+i)){rc=IFS_FS_CORRUPT;goto done;}
-    buf=hx_alloc(x,x->unit);if(!buf){rc=IFS_FS_NO_MEMORY;goto done;}
+    buf=hx_alloc(x,2u*(size_t)x->unit);if(!buf){rc=IFS_FS_NO_MEMORY;goto done;}
     fresh.e=hx_alloc(x,sizeof(*fresh.e));if(!fresh.e){rc=IFS_FS_NO_MEMORY;goto done;}
     fresh.n=fresh.cap=1;fresh.blocks=move->count;fresh.e[0]=(HfsExtentV2){move->target,move->count};
     /* Copy and independently verify all payload before committing the
@@ -329,9 +331,13 @@ static int hr_general_move(HfsMount *slot,const HrFile *move)
     for(uint32_t i=0;i<move->count;++i){
         if(hx_cancel(x)){rc=IFS_FS_BUSY;goto done;}
         rc=hx_fread(x,&old,(uint64_t)i*x->unit,buf,x->unit);if(rc)goto done;
-        rc=hx_stage(x,x->base+(uint64_t)(move->target+i)*x->unit,buf,x->unit);if(rc)goto done;
+        uint64_t target=x->base+(uint64_t)(move->target+i)*x->unit;
+        rc=hx_write(x,target,buf,x->unit);if(rc)goto done;
+        rc=hx_read(x,target,buf+x->unit,x->unit);if(rc)goto done;
+        if(memcmp(buf,buf+x->unit,x->unit)){rc=IFS_FS_CORRUPT;goto done;}
         hx_set(x->map,move->target+i,1);
     }
+    if(slot->host.flush(slot->host.context)){rc=IFS_FS_IO_ERROR;goto done;}
     for(uint32_t i=0;i<old.n;++i)for(uint32_t j=0;j<old.e[i].block_count;++j)hx_set(x->map,old.e[i].block_start+j,0);
     unsigned e=move->resource?86u:74u,start=move->resource?34u:24u;
     rc=hx_putfork(x,move->cnid,move->resource?255u:0u,d+e,&fresh);

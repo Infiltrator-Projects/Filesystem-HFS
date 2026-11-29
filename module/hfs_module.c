@@ -408,6 +408,7 @@ static uint32_t mutation_time(const IfsFsHostRuntimeV2 *h)
 #include "hfs_native_mutation.h"
 
 #include "hfs_relocation.h"
+#include "hfs_metadata.h"
 /* Validate the complete supported native catalogue and bitmap before
  * exposing allocator space, including the partition's non-data regions. */
 static int allocation_map(void *volume,uint64_t first,IfsFsAllocationRangeV2 *ranges,
@@ -594,12 +595,12 @@ static const IfsFsVolumeOpsV2 volume_ops={
     .header={IFS_FS_GROUP_ABI_V2,sizeof(IfsFsVolumeOpsV2),
              IFS_FS_GROUP_VOLUME,0u,IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_LABEL_GET
 #ifndef IFS_HFS_FIRMWARE_BUILD
-             |IFS_FS_VOLUME_FORMAT
+             |IFS_FS_VOLUME_FORMAT|IFS_FS_VOLUME_LABEL_SET|IFS_FS_VOLUME_SYNC|IFS_FS_VOLUME_CHECK|IFS_FS_VOLUME_REPAIR
 #endif
     },
     .query=query_volume,.label=volume_label
 #ifndef IFS_HFS_FIRMWARE_BUILD
-    ,.format=format_volume
+    ,.format=format_volume,.set_label=hx_label_set,.sync=hx_sync,.check=hx_check,.repair=hx_repair
 #endif
 };
 static const IfsFsGroupHeaderV2 *query(
@@ -612,6 +613,9 @@ static const IfsFsGroupHeaderV2 *query(
     if(id==IFS_FS_GROUP_DEFRAG)return &defrag_ops.header;
 #ifndef IFS_HFS_FIRMWARE_BUILD
     if(id==IFS_FS_GROUP_ALLOCATION)return &allocation_group.header;
+    if(id==IFS_FS_GROUP_METADATA)return &hx_metadata_ops.header;
+    if(id==IFS_FS_GROUP_STREAMS)return &hx_stream_ops.header;
+    if(id==IFS_FS_GROUP_FORMAT_PROFILE)return &hx_format_ops.header;
 #endif
     return NULL;
 }
@@ -630,7 +634,8 @@ static const IfsFsModuleApiV2 api={
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME)|
                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_DEFRAG)
 #ifndef IFS_HFS_FIRMWARE_BUILD
-                |IFS_FS_GROUP_BIT(IFS_FS_GROUP_ALLOCATION)
+                |IFS_FS_GROUP_BIT(IFS_FS_GROUP_ALLOCATION)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_METADATA)|
+                 IFS_FS_GROUP_BIT(IFS_FS_GROUP_STREAMS)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_FORMAT_PROFILE)
 #endif
                 ,
     .query_group=query
