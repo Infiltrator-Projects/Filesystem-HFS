@@ -127,6 +127,9 @@ static uintptr_t next_token;
 static unsigned formatting;
 static int writable_profile(HfsMount *slot);
 static int create_file(void *,const char *,uint32_t);
+static int remove_file(void *,const char *);
+static int rename_file(void *,const char *,const char *);
+static int truncate_file(void *,const char *,uint64_t);
 static int write_file(void *,const char *,uint64_t,const void *,uint32_t);
 static int hr_mount_prepare(const IfsFsHostRuntimeV2 *,unsigned *,uint64_t *);
 static void hr_drop_plan(HfsMount *);
@@ -338,13 +341,13 @@ static const IfsFsCoreOpsV2 core={
              IFS_FS_CORE_PROBE|IFS_FS_CORE_MOUNT|
              IFS_FS_CORE_STAT|IFS_FS_CORE_LIST|IFS_FS_CORE_READ
 #ifndef IFS_HFS_FIRMWARE_BUILD
-             |IFS_FS_CORE_CREATE|IFS_FS_CORE_WRITE
+             |IFS_FS_CORE_CREATE|IFS_FS_CORE_WRITE|IFS_FS_CORE_REMOVE|IFS_FS_CORE_RENAME|IFS_FS_CORE_TRUNCATE
 #endif
     },
     .probe=probe,.mount=mount_volume,.unmount=unmount_volume,
     .stat=stat_file,.directory_entry=list_file,.read=read_file
 #ifndef IFS_HFS_FIRMWARE_BUILD
-    ,.create=create_file,.write=write_file
+    ,.create=create_file,.write=write_file,.remove=remove_file,.rename=rename_file,.truncate=truncate_file
 #endif
 };
 #ifndef IFS_HFS_FIRMWARE_BUILD
@@ -620,65 +623,10 @@ static int mutation_load(HfsMutation *m,HfsMount *slot)
     if(rc!=IFS_FS_OK)return rc;
     return memcmp(m->tree,m->oldtree,m->unit)?IFS_FS_UNSUPPORTED:IFS_FS_OK;
 }
-static int writable_profile(HfsMount *slot)
-{
-    HfsMutation m={0};
-    int rc=mutation_load(&m,slot);
-    mutation_free(&m);return rc;
-}
 static uint32_t mutation_time(const IfsFsHostRuntimeV2 *h)
 {
     uint64_t seconds=h->realtime_ns?h->realtime_ns(h->context)/1000000000ull:0u;
     return seconds<=UINT32_MAX-2082844800u?(uint32_t)seconds+2082844800u:2082844800u;
-}
-/* Publish a dirty MDB before modifying any allocation metadata. On an I/O
- * failure restore the prior metadata; if rollback fails, never mark the
- * volume clean and refuse further mutations on the lease. No HFS journal
- * or power-loss atomicity is claimed. */
-static int mutation_commit(HfsMutation *m)
-{
-    HfsMount *slot=m->slot;
-    const IfsFsHostRuntimeV2 *h=&slot->host;
-    const uint64_t alt=h->volume_bytes-1024u,tree_at=HFS_FMT_HEAP+m->unit;
-    uint8_t dirty[512];memcpy(dirty,m->oldmdb,sizeof(dirty));store16(dirty+10u,0u);
-    if(be32(m->mdb+70u)==UINT32_MAX)return IFS_FS_NO_SPACE;
-    store32(m->mdb+6u,mutation_time(h));
-    store32(m->mdb+70u,be32(m->mdb+70u)+1u);
-    int rc=format_write(h,1024u,dirty,sizeof(dirty));
-    if(rc==IFS_FS_OK)rc=format_write(h,alt,dirty,sizeof(dirty));
-    if(rc==IFS_FS_OK && h->flush(h->context))rc=IFS_FS_IO_ERROR;
-    if(rc==IFS_FS_OK)rc=format_write(h,tree_at,m->tree,m->unit);
-    if(rc==IFS_FS_OK)rc=format_write(h,1536u,m->bitmap,HFS_FMT_BITMAP);
-    if(rc==IFS_FS_OK && h->flush(h->context))rc=IFS_FS_IO_ERROR;
-    if(rc==IFS_FS_OK)rc=format_write(h,alt,m->mdb,sizeof(m->mdb));
-    if(rc==IFS_FS_OK)rc=format_write(h,1024u,m->mdb,sizeof(m->mdb));
-    if(rc==IFS_FS_OK && h->flush(h->context))rc=IFS_FS_IO_ERROR;
-    if(rc!=IFS_FS_OK) {
-        int bad=0;
-        /* Restore old allocation state before restoring either clean MDB. */
-        if(ifs_fs_host_write_bytes_v2(h,1024u,dirty,sizeof(dirty))!=IFS_FS_OK)bad=1;
-        if(ifs_fs_host_write_bytes_v2(h,alt,dirty,sizeof(dirty))!=IFS_FS_OK)bad=1;
-        if(h->flush(h->context))bad=1;
-        if(ifs_fs_host_write_bytes_v2(h,tree_at,m->oldtree,m->unit)!=IFS_FS_OK)bad=1;
-        if(ifs_fs_host_write_bytes_v2(h,1536u,m->oldbitmap,HFS_FMT_BITMAP)!=IFS_FS_OK)bad=1;
-        if(h->flush(h->context))bad=1;
-        if(!bad) {
-            if(ifs_fs_host_write_bytes_v2(h,alt,m->oldmdb,sizeof(m->oldmdb))!=IFS_FS_OK)bad=1;
-            if(ifs_fs_host_write_bytes_v2(h,1024u,m->oldmdb,sizeof(m->oldmdb))!=IFS_FS_OK)bad=1;
-            if(h->flush(h->context))bad=1;
-        }
-        if(bad) {
-            slot->mutation_fault=1u;
-            (void)ifs_fs_host_write_bytes_v2(h,1024u,dirty,sizeof(dirty));
-            (void)ifs_fs_host_write_bytes_v2(h,alt,dirty,sizeof(dirty));
-            (void)h->flush(h->context);
-        }
-        return rc;
-    }
-    memcpy(slot->catalog.allocation_bitmap,m->bitmap,m->bitmap_bytes);
-    slot->catalog.first_leaf=be32(m->tree+24u);
-    slot->info.free_bytes=(uint64_t)be16(m->mdb+34u)*m->unit;
-    return IFS_FS_OK;
 }
 static int root_name(const char *path,const char **name,uint32_t *n)
 {
@@ -687,134 +635,7 @@ static int root_name(const char *path,const char **name,uint32_t *n)
     if(len>31u || !name_supported(*name,(uint32_t)len))return IFS_FS_UNSUPPORTED;
     *n=(uint32_t)len;return IFS_FS_OK;
 }
-static int create_file(void *volume,const char *path,uint32_t type)
-{
-    HfsMount *slot;int rc=acquire_mount(volume,&slot);
-    if(rc!=IFS_FS_OK)return rc;
-    HfsMutation m={0};const char *name=NULL;uint32_t n=0u;
-    if(!slot->writable)return release_mount(slot,IFS_FS_ACCESS);
-    if(slot->reloc_plan)return release_mount(slot,IFS_FS_BUSY);
-    if(slot->reloc_state==2u)return release_mount(slot,IFS_FS_IO_ERROR);
-    if(type!=IFS_FS_ENTRY_FILE)return release_mount(slot,IFS_FS_UNSUPPORTED);
-    rc=root_name(path,&name,&n);if(rc!=IFS_FS_OK)return release_mount(slot,rc);
-    rc=mutation_load(&m,slot);if(rc!=IFS_FS_OK)goto done;
-    uint32_t at=2u;
-    for(;at<m.count;++at) {
-        int c=compare_name(&m.records[at],name,n);
-        if(!c){rc=IFS_FS_EXISTS;goto done;}
-        if(c>0)break;
-    }
-    uint32_t cnid=be32(m.mdb+30u);
-    if(m.count==HFS_MUT_RECORDS || cnid<16u || cnid==UINT32_MAX) {
-        rc=IFS_FS_NO_SPACE;goto done;
-    }
-    for(uint32_t j=m.count;j>at;--j)m.records[j]=m.records[j-1u];
-    HfsRecord *r=&m.records[at];memset(r,0,sizeof(*r));
-    uint32_t key=format_key(r->data,2u,name,n);r->length=key+102u;
-    uint8_t *d=record_value(r);d[0]=2u;store32(d+20u,cnid);
-    uint32_t now=mutation_time(&slot->host);store32(d+44u,now);store32(d+48u,now);
-    ++m.count;store32(m.mdb+30u,cnid+1u);
-    store16(m.mdb+12u,m.count-2u);store32(m.mdb+84u,m.count-2u);
-    store16(record_value(&m.records[0])+4u,m.count-2u);
-    rc=rebuild_catalogue(&m);
-    if(rc==IFS_FS_OK)rc=mutation_commit(&m);
-done:
-    mutation_free(&m);return release_mount(slot,rc);
-}
-/* Allocate one next block from the native free bitmap. Extend the last
- * contiguous extent whenever possible; otherwise use the next free run.
- * An unrepresentable fourth inline extent fails before any data write. */
-static int grow_fork(HfsMutation *m,uint8_t *d,uint32_t desired)
-{
-    uint32_t total=be32(d+30u)/m->unit;
-    while(total<desired) {
-        unsigned last=0u;
-        while(last<3u && be16(d+76u+4u*last))++last;
-        uint32_t block=m->blocks;
-        if(last) {
-            uint32_t b=be16(d+74u+4u*(last-1u))+be16(d+76u+4u*(last-1u));
-            if(b<m->blocks && !used_block(m->bitmap,b))block=b;
-        }
-        if(block==m->blocks) {
-            if(last==3u)return IFS_FS_NO_SPACE;
-            for(uint32_t b=2u;b<m->blocks;++b)
-                if(!used_block(m->bitmap,b)){block=b;break;}
-            if(block==m->blocks)return IFS_FS_NO_SPACE;
-            store16(d+74u+4u*last,block);
-            store16(d+76u+4u*last,1u);
-        } else {
-            uint8_t *count=d+76u+4u*(last-1u);
-            if(be16(count)==UINT16_MAX)return IFS_FS_NO_SPACE;
-            store16(count,be16(count)+1u);
-        }
-        if(!be16(m->mdb+34u))return IFS_FS_CORRUPT;
-        m->bitmap[block/8u]|=(uint8_t)(0x80u>>(block%8u));
-        store16(m->mdb+34u,be16(m->mdb+34u)-1u);
-        store16(m->mdb+16u,block+1u<m->blocks?block+1u:2u);
-        ++total;
-    }
-    store16(d+24u,be16(d+74u));store32(d+30u,total*m->unit);
-    return IFS_FS_OK;
-}
-static int write_file(void *volume,const char *path,uint64_t offset,
-                       const void *data,uint32_t length)
-{
-    HfsMount *slot;int rc=acquire_mount(volume,&slot);
-    if(rc!=IFS_FS_OK)return rc;
-    if(!slot->writable)return release_mount(slot,IFS_FS_ACCESS);
-    if(slot->reloc_plan)return release_mount(slot,IFS_FS_BUSY);
-    if(slot->reloc_state==2u)return release_mount(slot,IFS_FS_IO_ERROR);
-    if(!data || !length || length>65536u || offset>UINT32_MAX-length)
-        return release_mount(slot,IFS_FS_UNSUPPORTED);
-    HfsMutation m={0};const char *name=NULL;uint32_t n=0u;
-    rc=root_name(path,&name,&n);if(rc!=IFS_FS_OK)return release_mount(slot,rc);
-    rc=mutation_load(&m,slot);if(rc!=IFS_FS_OK)goto done;
-    uint8_t *d=NULL;
-    for(uint32_t j=2u;j<m.count;++j)
-        if(!compare_name(&m.records[j],name,n)){d=record_value(&m.records[j]);break;}
-    if(!d){rc=IFS_FS_NOT_FOUND;goto done;}
-    if(offset!=be32(d+26u)){rc=IFS_FS_UNSUPPORTED;goto done;}
-    const uint64_t end=offset+length;
-    uint64_t desired=(end+m.unit-1u)/m.unit;
-    if(desired>m.blocks || desired*m.unit>UINT32_MAX){rc=IFS_FS_NO_SPACE;goto done;}
-    rc=grow_fork(&m,d,(uint32_t)desired);if(rc!=IFS_FS_OK)goto done;
-    store32(d+26u,(uint32_t)end);store32(d+48u,mutation_time(&slot->host));
-    rc=rebuild_catalogue(&m);if(rc!=IFS_FS_OK)goto done;
-    const IfsFsHostRuntimeV2 *h=&slot->host;
-    uint8_t *zero=h->allocate(h->context,m.unit);
-    if(!zero){rc=IFS_FS_NO_MEMORY;goto done;}
-    memset(zero,0,m.unit);
-    /* Unreferenced new blocks can be initialized before metadata commit.
-     * Appends into an existing partial block change bytes beyond old EOF
-     * only. No committed file content is overwritten by a failed append. */
-    uint32_t remaining=length;const uint8_t *src=data;
-    uint64_t base=0u,pos=offset;
-    for(unsigned k=0u;k<3u && remaining;++k) {
-        uint32_t start=be16(d+74u+4u*k),count=be16(d+76u+4u*k);
-        uint64_t extent_bytes=(uint64_t)count*m.unit;
-        if(!count || pos>=base+extent_bytes){base+=extent_bytes;continue;}
-        while(remaining && pos<base+extent_bytes) {
-            uint64_t relative=pos-base;
-            uint32_t block=start+(uint32_t)(relative/m.unit);
-            uint32_t skip=(uint32_t)(relative%m.unit);
-            uint32_t take=m.unit-skip;if(take>remaining)take=remaining;
-            uint64_t at=HFS_FMT_HEAP+(uint64_t)block*m.unit;
-            if(!used_block(m.oldbitmap,block) && (skip || take<m.unit)) {
-                rc=format_write(h,at,zero,m.unit);if(rc!=IFS_FS_OK)break;
-            }
-            rc=format_write(h,at+skip,src,take);if(rc!=IFS_FS_OK)break;
-            pos+=take;src+=take;remaining-=take;
-        }
-        if(rc!=IFS_FS_OK)break;
-        base+=extent_bytes;
-    }
-    h->release(h->context,zero);
-    if(rc==IFS_FS_OK && remaining)rc=IFS_FS_CORRUPT;
-    if(rc==IFS_FS_OK && h->flush(h->context))rc=IFS_FS_IO_ERROR;
-    if(rc==IFS_FS_OK)rc=mutation_commit(&m);
-done:
-    mutation_free(&m);return release_mount(slot,rc);
-}
+#include "hfs_native_mutation.h"
 
 #include "hfs_relocation.h"
 /* Validate the complete supported native catalogue and bitmap before
