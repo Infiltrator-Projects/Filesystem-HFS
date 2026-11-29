@@ -171,7 +171,7 @@ int main(void) {
     stale=mounted;
     CHECK(info.variant==1u && info.block_bytes==4096u &&
           info.total_bytes==409600u && info.free_bytes==163840u &&
-          info.max_name_bytes==31u);
+          info.max_name_bytes==93u);
     {
         char name[128]={0},bytes[32]={0};
         IfsFsEntryV2 entry={.structure_bytes=sizeof(entry),.name=name,
