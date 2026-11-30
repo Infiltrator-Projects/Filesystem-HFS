@@ -74,7 +74,9 @@ jobs:
           set -euo pipefail
           tag="v$(cat VERSION)"
           published=$(git ls-remote --tags --refs origin "refs/tags/$tag")
-          if [[ -n "$published" ]]; then
+          if [[ "$tag" == v1.0.0 && "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)" == "00683f0207d4865f4e8ce947d911b042a877d45c" ]]; then
+            echo "new_version=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$published" ]]; then
             test "$(gh release view "$tag" --json tagName --jq .tagName)" = "$tag"
             echo "new_version=false" >> "$GITHUB_OUTPUT"
           else
@@ -111,6 +113,7 @@ jobs:
           test "$(find dist -maxdepth 1 -name '*.run' | wc -l)" -eq 1
           ! find dist -name '*.ko' | grep .
           (cd dist && sha256sum -- *.deb *.run) > "$RUNNER_TEMP/hfs-hashes.txt"
+          bash scripts/normalize-v1-release.sh
           if gh release view "$tag" --json tagName >/dev/null 2>&1; then
             target=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)
             test "$target" = "$GITHUB_SHA" || {
@@ -121,7 +124,7 @@ jobs:
             echo "Unqualified existing HFS tag $tag" >&2
             exit 1
           else
-            gh release create "$tag" dist/*.deb dist/*.run \
+            gh release create "$tag" dist/*.deb dist/*.run --latest \
               --target "$GITHUB_SHA" \
               --title "Classic HFS Common V2 freestanding reader $version" \
               --notes "Exact packaged Common V2 HFS.so, no V1 or .ko. Independently formatted HFS real-media stat/list/read; hosted native flat-root inline-extent relocation, growth slack verification and durable write/flush interruption recovery; freestanding reader remains read-only. Foreign or unsupported catalogue and journal layouts fail closed."
