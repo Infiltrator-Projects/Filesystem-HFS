@@ -6,7 +6,7 @@ test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
 test "$(cat VERSION)" = 1.0.0 || exit 0
 tag=v1.0.0
-old=00683f0207d4865f4e8ce947d911b042a877d45c
+old=c8e8d4bd28ba7133f592607e7bcc13a6eba5aadc
 raw=$(git ls-remote --refs origin "refs/tags/$tag" | cut -f1)
 if [[ -z "$raw" ]]; then exit 0; fi
 peeled=$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)

@@ -165,6 +165,9 @@ int main(int argc,char **argv)
     CHECK(vol->format(&h,variant,"Invalid:Name",0u)==IFS_FS_INVALID);
     CHECK(!m.writes);
     CHECK(vol->format(&h,variant,"NativeHFS",0u)==IFS_FS_OK);
+    uint8_t boot_blocks[1024];
+    CHECK(pread(m.fd,boot_blocks,sizeof boot_blocks,0)==(ssize_t)sizeof boot_blocks);
+    for(size_t i=0;i<sizeof boot_blocks;++i)CHECK(boot_blocks[i]==0u);
     uint32_t detected=0;void *mount=NULL;
     IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
     char name[128];

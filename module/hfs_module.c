@@ -553,11 +553,8 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
     store32(mdb+70,1u);store32(mdb+74,unit);store32(mdb+78,unit);
     store32(mdb+130,unit);store16(mdb+136,1u);
     store32(mdb+146,unit);store16(mdb+150,1u);store16(mdb+152,1u);
-    if(h->logical_sector_bytes<=1024u&&unit>=4096u&&unit<=32768u) {
-        HrGeometry geometry={.unit=unit,.blocks=blocks,.created=now,.catalogue_size=unit,.volume_bytes=h->volume_bytes};
-        rc=hr_journal_write(h,&geometry,NULL);
-        if(rc!=IFS_FS_OK)goto done;
-    }
+    /* The original boot blocks remain zero on newly formatted data media.
+     * Never initialize a private recovery record in this native region. */
     rc=format_write(h,h->volume_bytes-1024u,mdb,sizeof(mdb));
     if(rc!=IFS_FS_OK)goto done;
     if(h->flush(h->context)!=0){rc=IFS_FS_IO_ERROR;goto done;}
