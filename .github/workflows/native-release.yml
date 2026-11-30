@@ -74,7 +74,7 @@ jobs:
           set -euo pipefail
           tag="v$(cat VERSION)"
           published=$(git ls-remote --tags --refs origin "refs/tags/$tag")
-          if [[ "$tag" == v1.0.0 && "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)" == "00683f0207d4865f4e8ce947d911b042a877d45c" ]]; then
+          if [[ "$tag" == v1.0.0 && "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)" == "c8e8d4bd28ba7133f592607e7bcc13a6eba5aadc" ]]; then
             echo "new_version=true" >> "$GITHUB_OUTPUT"
           elif [[ -n "$published" ]]; then
             test "$(gh release view "$tag" --json tagName --jq .tagName)" = "$tag"
