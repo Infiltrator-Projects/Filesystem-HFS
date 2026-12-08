@@ -17,17 +17,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install portable and native toolchain
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential binutils cmake git pkg-config libssl-dev libsqlite3-dev dpkg-dev hfsutils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential binutils cmake git pkg-config jq libssl-dev libsqlite3-dev dpkg-dev hfsutils
       - name: Qualify portable DEB with actual V2 ELF
         run: |
           set -euo pipefail
-          python3 standalone/release.py release
+          cmake -S . -B "$RUNNER_TEMP/qualification" -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/qualification" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/qualification" --output-on-failure
+          bash standalone/release.sh release
           bootstrap="$(find dist -maxdepth 1 -type f -name '*.run' -print -quit)"
           test -s "$bootstrap"
           test "$(wc -c < "$bootstrap")" -lt 8192
           if grep -aF '__IFS_SOURCE_PAYLOAD_BELOW__' "$bootstrap"; then exit 1; fi
           grep -F "$GITHUB_SHA" "$bootstrap"
-          python3 standalone/check-package.py dist/*.deb --profile portable
+          bash standalone/check-package.sh dist/*.deb --profile portable
           test "$(find dist -maxdepth 1 -type f -name '*.deb' | wc -l)" = 1
           test "$(find dist -maxdepth 1 -type f -name '*.run' | wc -l)" = 1
           test "$(find dist -maxdepth 1 -type f -name '*.ko' | wc -l)" = 0
@@ -42,7 +45,7 @@ jobs:
           bash "$runfile" --profile aggressive --system-package-mode --build-only --output "$RUNNER_TEMP/native"
           deb="$(find "$RUNNER_TEMP/native" -maxdepth 1 -name '*.deb' -print -quit)"
           test -s "$deb"
-          python3 standalone/check-package.py "$deb" --profile aggressive
+          bash standalone/check-package.sh "$deb" --profile aggressive
           mkdir -p "$RUNNER_TEMP/native-root"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/native-root"
           test "$(find "$RUNNER_TEMP/native-root" -type f | wc -l)" = 2
