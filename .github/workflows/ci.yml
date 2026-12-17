@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   qualify:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
       - uses: actions/checkout@v4
       - name: Build and test actual V2 interface

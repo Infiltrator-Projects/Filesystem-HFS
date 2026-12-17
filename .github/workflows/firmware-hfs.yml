@@ -10,9 +10,16 @@ permissions:
   contents: read
 jobs:
   hfs-firmware:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, linux-native]
     timeout-minutes: 35
     steps:
+      - name: Prepare isolated Ubuntu build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y ca-certificates sudo git curl jq gh unzip zip xz-utils build-essential
       - uses: actions/checkout@v4
       - name: Install native compiler and ELF tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential binutils cmake git libssl-dev hfsutils
@@ -43,3 +50,8 @@ jobs:
           name: hfs-ovmf-serial
           path: '**/serial.log'
           if-no-files-found: warn
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
