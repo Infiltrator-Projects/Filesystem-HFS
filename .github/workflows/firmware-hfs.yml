@@ -10,9 +10,16 @@ permissions:
   contents: read
 jobs:
   hfs-firmware:
-    runs-on: [self-hosted, Linux, X64, linux-native]
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
+      - name: Prepare hosted build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo install -d -m 1777 /Temporary
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential binutils cmake git libssl-dev hfsutils
       - uses: actions/checkout@v4
       - name: Install native compiler and ELF tools
         run: |
