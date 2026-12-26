@@ -14,6 +14,7 @@ parser.add_argument("--profile", choices=("portable", "aggressive"), required=Tr
 args = parser.parse_args()
 fields = dict(line.split(": ", 1) for line in subprocess.check_output(
     ["dpkg-deb", "-f", str(args.package)], text=True).splitlines() if ": " in line and not line.startswith(" "))
+assert fields["Version"] == release.VERSION
 assert fields["X-Infiltrator-Native-Profile"] == args.profile
 assert fields["X-Infiltrator-Source-Revision"] == release.source_revision()
 with tempfile.TemporaryDirectory(prefix="filesystem-package-check-") as temporary:

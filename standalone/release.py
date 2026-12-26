@@ -59,9 +59,8 @@ def build_deb(profile, dest):
         revision = source_revision()
         control = root / "DEBIAN"
         control.mkdir()
-        deb_version = VERSION + ("+native1" if profile == "aggressive" else "")
         (control / "control").write_text(
-            f"Package: {PACKAGE}\nVersion: {deb_version}\nArchitecture: amd64\n"
+            f"Package: {PACKAGE}\nVersion: {VERSION}\nArchitecture: amd64\n"
             "Section: admin\nPriority: optional\n"
             "Maintainer: Infiltrator Projects <noreply@infiltrator-projects.invalid>\n"
             f"Depends: {fsbuild.dependencies(module)}\n"
@@ -139,9 +138,8 @@ def install(rest):
         parser.error("--build-only requires --output DIRECTORY")
     fsbuild.install_deps()
     fsbuild.prepare_release_source()
-    version = VERSION + ("+native1" if opt.profile == "aggressive" else "")
     with tempfile.TemporaryDirectory(prefix=SLUG + "-install-") as tmp:
-        output = ((opt.output if opt.build_only else Path(tmp)) / f"{PACKAGE}_{version}_amd64.deb").resolve()
+        output = ((opt.output if opt.build_only else Path(tmp)) / f"{PACKAGE}_{VERSION}_amd64.deb").resolve()
         build_deb(opt.profile, output)
         if opt.build_only:
             print(output)
@@ -158,7 +156,7 @@ def install(rest):
         control = subprocess.check_output(["dpkg-query", "-s", PACKAGE], text=True)
         metadata = dict(line.split(": ", 1) for line in control.splitlines() if ": " in line)
         expected = {
-            "Version": version,
+            "Version": VERSION,
             "X-Infiltrator-Native-Profile": opt.profile,
             "X-Infiltrator-Source-Revision": source_revision(),
             "X-Infiltrator-Resource-SHA256": hashlib.sha256(installed.read_bytes()).hexdigest(),

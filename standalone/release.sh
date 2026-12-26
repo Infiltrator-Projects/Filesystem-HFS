@@ -63,14 +63,13 @@ build_deb() {
   test "$(head -c 5 "$pdf")" = '%PDF-'
   local source_hash=$(revision)
   [[ $source_hash =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid source revision' >&2; return 1; }
-  local flags='-O2 -march=x86-64 -mtune=generic' pgo=disabled lto=disabled deb_version="$version"
+  local flags='-O2 -march=x86-64 -mtune=generic' pgo=disabled lto=disabled
   if [[ $profile == aggressive ]]; then
     flags='-O3 -march=native -mtune=native -flto'
     lto=enabled
-    deb_version="$version+native1"
   fi
   {
-    printf 'Package: %s\nVersion: %s\nArchitecture: amd64\n' "$package" "$deb_version"
+    printf 'Package: %s\nVersion: %s\nArchitecture: amd64\n' "$package" "$version"
     printf 'Section: admin\nPriority: optional\n'
     printf 'Maintainer: Infiltrator Projects <noreply@infiltrator-projects.invalid>\n'
     printf 'Depends: %s\n' "$(runtime_deps "$so")"
@@ -126,9 +125,7 @@ install_native() {
     echo 'Build-only requires --output DIRECTORY' >&2; return 2
   fi
   if ((build_only)); then check_tools release; else check_tools install; fi
-  local version_suffix=''
-  if [[ $profile == aggressive ]]; then version_suffix='+native1'; fi
-  local filename="$package"_"$version$version_suffix"_amd64.deb
+  local filename="$package"_"$version"_amd64.deb
   local target_dir="$work"
   if ((build_only)); then target_dir=$(realpath -m "$output"); fi
   mkdir -p "$target_dir"
@@ -137,7 +134,7 @@ install_native() {
   if ((build_only)); then printf '%s\n' "$target"; return 0; fi
   local previous
   previous=$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null || true)
-  if [[ -n "$previous" ]] && dpkg --compare-versions "$previous" gt "$version$version_suffix"; then
+  if [[ -n "$previous" ]] && dpkg --compare-versions "$previous" gt "$version"; then
     echo "Refusing downgrade from $previous" >&2; return 1
   fi
   if ((EUID == 0)); then dpkg -i "$target"; else sudo dpkg -i "$target"; fi
@@ -146,7 +143,7 @@ install_native() {
   test -f "$installed" && test -f "$pdf"
   test "$(sha256sum "$installed" | cut -d' ' -f1)" = "$(dpkg-query -W -f='${X-Infiltrator-Resource-SHA256}' "$package")"
   test "$(sha256sum "$pdf" | cut -d' ' -f1)" = "$(dpkg-query -W -f='${X-Infiltrator-PDF-SHA256}' "$package")"
-  test "$(dpkg-query -W -f='${Version}' "$package")" = "$version$version_suffix"
+  test "$(dpkg-query -W -f='${Version}' "$package")" = "$version"
   dpkg-query -S "$installed" | grep -F "$package:" >/dev/null
   dpkg-query -S "$pdf" | grep -F "$package:" >/dev/null
   echo "Installed and verified $installed"

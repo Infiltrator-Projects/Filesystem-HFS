@@ -91,9 +91,7 @@ jobs:
           set -euo pipefail
           tag="v$(cat VERSION)"
           published=$(git ls-remote --tags --refs origin "refs/tags/$tag")
-          if [[ "$tag" == v1.0.0 && "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)" == "c8e8d4bd28ba7133f592607e7bcc13a6eba5aadc" ]]; then
-            echo "new_version=true" >> "$GITHUB_OUTPUT"
-          elif [[ -n "$published" ]]; then
+          if [[ -n "$published" ]]; then
             test "$(gh release view "$tag" --json tagName --jq .tagName)" = "$tag"
             echo "new_version=false" >> "$GITHUB_OUTPUT"
           else
@@ -143,7 +141,7 @@ jobs:
           test "$(find dist -maxdepth 1 -name '*.run' | wc -l)" -eq 1
           ! find dist -name '*.ko' | grep .
           (cd dist && sha256sum -- *.deb *.run) > "$RUNNER_TEMP/hfs-hashes.txt"
-          bash scripts/normalize-v1-release.sh
+          bash scripts/check-release-version.sh
           if gh release view "$tag" --json tagName >/dev/null 2>&1; then
             target=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)
             test "$target" = "$GITHUB_SHA" || {
