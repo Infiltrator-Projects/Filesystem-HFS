@@ -276,6 +276,29 @@ int main(int argc,char **argv)
     if(m.sector<=1024u) {
         const uint64_t expected_free=info.free_bytes;
         CHECK(check_relocation_faults(&m,&h,core,map,expected_free,payload)==0);
+        /* Simulate a cold stop with the native unmount flags cleared.
+         * Do not accept a different alternate MDB as proof of a clean tree. */
+        unsigned char saved[512],dirty[512],after[512];
+        const off_t alt=(off_t)m.bytes-1024;
+        CHECK(pread(m.fd,saved,512,1024)==512 && (saved[10]&1u));
+        CHECK(pread(m.fd,after,512,alt)==512 && !memcmp(saved,after,512));
+        memcpy(dirty,saved,512);dirty[10]&=0xfeu;
+        CHECK(pwrite(m.fd,dirty,512,1024)==512);
+        dirty[70]^=1;
+        CHECK(pwrite(m.fd,dirty,512,alt)==512);
+        uint64_t fixed=0;unsigned old_writes=m.writes;
+        CHECK(core->mount(&h,&mount,&info)==IFS_FS_OK);
+        CHECK(map->recover(mount,0,&fixed)==IFS_FS_CORRUPT && !fixed && old_writes==m.writes);
+        CHECK(core->unmount(mount)==IFS_FS_OK);
+        dirty[70]^=1;
+        CHECK(pwrite(m.fd,dirty,512,alt)==512);
+        CHECK(core->mount(&h,&mount,&info)==IFS_FS_OK);
+        CHECK(map->recover(mount,0,&fixed)==IFS_FS_OK && fixed==1);
+        old_writes=m.writes;
+        CHECK(map->recover(mount,0,&fixed)==IFS_FS_OK && !fixed && old_writes==m.writes);
+        CHECK(core->unmount(mount)==IFS_FS_OK);
+        CHECK(pread(m.fd,after,512,1024)==512 && !memcmp(saved,after,512));
+        CHECK(pread(m.fd,after,512,alt)==512 && !memcmp(saved,after,512));
         for(uint32_t policy=0u;policy<=10u;policy+=10u) {
             CHECK(core->mount(&h,&mount,&info)==IFS_FS_OK);
             void *plan=NULL;uint64_t moved=0u,repaired=UINT64_MAX;

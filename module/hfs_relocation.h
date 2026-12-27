@@ -401,6 +401,46 @@ static int hr_verify(void *volume,void *token)
 done:
     hx_dispose(x);slot->host.release(slot->host.context,x);return release_mount(slot,rc);
 }
+static int hx_integrity(Hx *,int);
+/* On ordinary classic HFS media, a durable unmount flag is the last
+ * step after a successful catalogue and allocation check. Interrupted
+ * relocation can leave both MDBs marked in use, even when the previous
+ * tree is entirely intact. Never infer a lost allocation or redo record. */
+static int hr_check_unmount(HfsMount *slot,uint64_t *repaired)
+{
+    const IfsFsHostRuntimeV2 *h=&slot->host;
+    if(!hr_host_writable(h))return IFS_FS_ACCESS;
+    Hx *x=h->allocate(h->context,sizeof(*x));
+    if(!x)return IFS_FS_NO_MEMORY;
+    memset(x,0,sizeof(*x));
+    int rc=hx_load(x,slot);
+    if(!rc)rc=hx_integrity(x,0);
+    if(!rc&&x->errors)rc=IFS_FS_CORRUPT;
+    if(rc || (be16(x->oldmdb+10)&0x0100u))goto done;
+    uint16_t attr=be16(x->oldmdb+10);
+    if(attr&0x8880u){rc=IFS_FS_UNSUPPORTED;goto done;}
+    /* A partially finished clean-marker write can leave the alternate
+     * clean already. No other difference is accepted. */
+    store16(x->mdb+10,attr|0x0100u);
+    if(memcmp(x->oldalt,x->oldmdb,512)&&memcmp(x->oldalt,x->mdb,512)){
+        rc=IFS_FS_CORRUPT;goto done;
+    }
+    uint8_t verify[512];
+    uint64_t offsets[2]={x->alt,1024};
+    for(unsigned i=0;i<2;i++){
+        uint64_t at=offsets[i];
+        if(hr_cancelled(h)){rc=IFS_FS_BUSY;break;}
+        if((rc=hx_read(x,at,verify,512)))break;
+        if(memcmp(verify,i?x->oldmdb:x->oldalt,512)){rc=IFS_FS_BUSY;break;}
+        if((rc=hx_write(x,at,x->mdb,512))||(rc=hr_flush(h))||
+           (rc=hx_read(x,at,verify,512)))break;
+        if(memcmp(verify,x->mdb,512)){rc=IFS_FS_IO_ERROR;break;}
+    }
+    if(!rc)*repaired=1;
+    else slot->mutation_fault=1;
+done:
+    hx_dispose(x);h->release(h->context,x);return rc;
+}
 static int hr_recover(void *volume,uint32_t flags,uint64_t *repaired)
 {
     if(!repaired)return IFS_FS_INVALID;
@@ -415,7 +455,7 @@ static int hr_recover(void *volume,uint32_t flags,uint64_t *repaired)
     rc=hr_journal_read(&slot->host,&g,&f,&state);
     if(rc!=IFS_FS_OK)return release_mount(slot,rc);
     if(!state){
-        rc=writable_profile(slot);return release_mount(slot,rc);
+        rc=hr_check_unmount(slot,repaired);return release_mount(slot,rc);
     }
     if(state==2) {
         rc=hr_replay(&slot->host,&g,&f);
