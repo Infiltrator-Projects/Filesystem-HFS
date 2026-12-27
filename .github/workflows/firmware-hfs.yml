@@ -34,20 +34,19 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DHFS_REAL_MEDIA_TESTS=ON
           cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure
-          test -s build/firmware/HFS.so
           test -s build/HFS.so
-          ! readelf -dW build/firmware/HFS.so | grep '(NEEDED)'
-          ! nm -u build/firmware/HFS.so | grep .
-          readelf -SW build/HFS.so | grep -F .infiltrator_boot
+          test -s build/HFS.so
+          ! readelf -dW build/HFS.so | grep '(NEEDED)'
+          ! nm -u build/HFS.so | grep .
+          bash tests/check-single-driver.sh build/HFS.so
           ! nm -D --defined-only build/HFS.so | grep -E 'infiltrator_filesystem_.*_v1'
-      - name: Check installed HFS.so and its embedded Common V2 firmware ELF
+      - name: Check installed HFS.so as a standalone Common V2 ELF
         run: |
           set -euo pipefail
           DESTDIR="$RUNNER_TEMP/install" cmake --install build
           module="$RUNNER_TEMP/install/System/Filesystems/HFS.so"
           cmp build/HFS.so "$module"
           bash tests/check-freestanding-v2.sh "$module"
-          cmp build/firmware/HFS.so <(objcopy --dump-section ".infiltrator_boot=$RUNNER_TEMP/extracted.so" "$module" "$RUNNER_TEMP/carrier-copy.so" >/dev/null && cat "$RUNNER_TEMP/extracted.so")
       - uses: actions/upload-artifact@v4
         if: always()
         with:
