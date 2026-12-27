@@ -21,14 +21,14 @@ jobs:
           set -euo pipefail
           sudo install -d -m 1777 /Temporary
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential binutils cmake git pkg-config jq libssl-dev libsqlite3-dev dpkg-dev hfsutils
+          sudo apt-get install -y --no-install-recommends build-essential binutils cmake git pkg-config libssl-dev libsqlite3-dev dpkg-dev hfsutils
       - name: Verify native temporary directory
         shell: bash
         run: test -d /Temporary && test ! -L /Temporary && test -w /Temporary
       - uses: actions/checkout@v4
       - name: Install portable and native toolchain
         run: |
-          for p in build-essential binutils cmake git pkg-config jq libssl-dev libsqlite3-dev dpkg-dev hfsutils; do
+          for p in build-essential binutils cmake git pkg-config libssl-dev libsqlite3-dev dpkg-dev hfsutils; do
             status=$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null || true)
             [[ "$status" == 'install ok installed' ]] || { echo "::error::Missing native prerequisite $p"; exit 1; }
           done
@@ -92,7 +92,7 @@ jobs:
           tag="v$(cat VERSION)"
           published=$(git ls-remote --tags --refs origin "refs/tags/$tag")
           if [[ -n "$published" ]]; then
-            test "$(gh release view "$tag" --json tagName --jq .tagName)" = "$tag"
+            test "$(gh release view "$tag" --json tagName --template '{{.tagName}}')" = "$tag"
             echo "new_version=false" >> "$GITHUB_OUTPUT"
           else
             echo "new_version=true" >> "$GITHUB_OUTPUT"
@@ -143,7 +143,7 @@ jobs:
           (cd dist && sha256sum -- *.deb *.run) > "$RUNNER_TEMP/hfs-hashes.txt"
           bash scripts/check-release-version.sh
           if gh release view "$tag" --json tagName >/dev/null 2>&1; then
-            target=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)
+            target=$(gh release view "$tag" --json targetCommitish --template '{{.targetCommitish}}')
             test "$target" = "$GITHUB_SHA" || {
               echo "Existing immutable HFS release belongs to a different commit" >&2
               exit 1
