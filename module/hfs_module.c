@@ -364,7 +364,13 @@ static const IfsFsCoreOpsV2 core={
  * and a separately sized allocation heap. All media transfers go through
  * the Common V2 lease, including 4Kn read-modify-write of the MDB.
  * The bounded first profile uses printable MacRoman (ASCII subset). */
-enum { HFS_FMT_NODE=512u, HFS_FMT_HEAP=16384u, HFS_FMT_BITMAP=8192u };
+enum { HFS_FMT_NODE=512u, HFS_FMT_HEAP=16384u, HFS_FMT_BITMAP=8192u,
+       HFS_FMT_MAP_OFFSET=4096u };
+/* Linux holds the MDB buffer locked while updating the volume bitmap.
+ * Don't let those two structures share the same 4 KiB buffer, even
+ * on a disk advertising 512-byte sectors. drVBMSt counts 512-byte units. */
+_Static_assert(HFS_FMT_MAP_OFFSET+HFS_FMT_BITMAP<=HFS_FMT_HEAP,
+               "volume bitmap overlaps allocation area");
 static void store16(uint8_t *p,uint32_t x)
 {p[0]=(uint8_t)(x>>8);p[1]=(uint8_t)x;}
 static void store32(uint8_t *p,uint32_t x)
@@ -518,7 +524,7 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
     bitmap[0]=0xc0u;
     for(uint32_t bit=blocks;bit<HFS_FMT_BITMAP*8u;++bit)
         bitmap[bit/8u]|=(uint8_t)(0x80u>>(bit%8u));
-    rc=format_write(h,1536u,bitmap,sizeof(bitmap));
+    rc=format_write(h,HFS_FMT_MAP_OFFSET,bitmap,sizeof(bitmap));
     if(rc!=IFS_FS_OK)goto done;
     memset(tree,0,1024u);
     format_tree(tree,unit/HFS_FMT_NODE,0);
@@ -545,7 +551,7 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,const char *label)
     if(h->flush(h->context)!=0){rc=IFS_FS_IO_ERROR;goto done;}
 
     store16(mdb,0x4244u);store32(mdb+2,now);store32(mdb+6,now);
-    store16(mdb+10,0x100u);store16(mdb+14,3u);
+    store16(mdb+10,0x100u);store16(mdb+14,HFS_FMT_MAP_OFFSET/512u);
     store16(mdb+16,2u);store16(mdb+18,blocks);
     store32(mdb+20,unit);store32(mdb+24,unit);
     store16(mdb+28,HFS_FMT_HEAP/512u);store32(mdb+30,16u);

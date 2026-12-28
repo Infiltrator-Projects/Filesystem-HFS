@@ -52,6 +52,7 @@ jobs:
           dpkg-deb -x dist/*.deb "$RUNNER_TEMP/portable"
           test "$(find "$RUNNER_TEMP/portable" -type f | wc -l)" = 2
           bash tests/check_v2_exports.sh "$RUNNER_TEMP/portable/System/Filesystems/HFS.so"
+          sha256sum "$RUNNER_TEMP/portable/System/Filesystems/HFS.so"
       - name: Qualify native source-first RUN with same V2 boundary
         run: |
           set -euo pipefail

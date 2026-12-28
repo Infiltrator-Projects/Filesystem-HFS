@@ -165,6 +165,16 @@ int main(int argc,char **argv)
     CHECK(vol->format(&h,variant,"Invalid:Name",0u)==IFS_FS_INVALID);
     CHECK(!m.writes);
     CHECK(vol->format(&h,variant,"NativeHFS",0u)==IFS_FS_OK);
+    /* Both MDB copies point to the real allocation map. Linux can
+     * lock it while holding the buffer containing the primary MDB. */
+    uint8_t fields[30],mirror[30],first_map_byte;
+    CHECK(pread(m.fd,fields,sizeof fields,1024)==(ssize_t)sizeof fields);
+    CHECK(pread(m.fd,mirror,sizeof mirror,(off_t)m.bytes-1024)==(ssize_t)sizeof mirror);
+    CHECK(!memcmp(fields,mirror,sizeof fields));
+    const uint32_t map_at=(fields[14]*256u+fields[15])*512u;
+    const uint32_t heap_at=(fields[28]*256u+fields[29])*512u;
+    CHECK(map_at>=4096u && !(map_at%4096u) && map_at+8192u<=heap_at);
+    CHECK(pread(m.fd,&first_map_byte,1,map_at)==1 && first_map_byte==0xc0u);
     uint8_t boot_blocks[1024];
     CHECK(pread(m.fd,boot_blocks,sizeof boot_blocks,0)==(ssize_t)sizeof boot_blocks);
     for(size_t i=0;i<sizeof boot_blocks;++i)CHECK(boot_blocks[i]==0u);
