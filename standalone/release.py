@@ -59,11 +59,11 @@ def build_deb(profile, dest):
         revision = source_revision()
         control = root / "DEBIAN"
         control.mkdir()
+        fsbuild.dependencies(module)
         (control / "control").write_text(
             f"Package: {PACKAGE}\nVersion: {VERSION}\nArchitecture: amd64\n"
             "Section: admin\nPriority: optional\n"
             "Maintainer: Infiltrator Projects <noreply@infiltrator-projects.invalid>\n"
-            f"Depends: {fsbuild.dependencies(module)}\n"
             f"X-Infiltrator-Source-Revision: {revision}\n"
             f"X-Infiltrator-Native-Profile: {profile}\n"
             f"X-Infiltrator-LTO: {'enabled' if profile == 'aggressive' else 'disabled'}\n"
@@ -75,6 +75,8 @@ def build_deb(profile, dest):
             f" Installs {MODULE} and its illustrated PDF.\n")
         dest.parent.mkdir(parents=True, exist_ok=True)
         run(["dpkg-deb", "--root-owner-group", "--build", root, dest])
+        if subprocess.check_output(["dpkg-deb", "-f", str(dest), "Depends"], text=True).strip():
+            raise RuntimeError("Unexpected runtime dependencies in filesystem package")
         content = subprocess.check_output(["dpkg-deb", "--contents", str(dest)], text=True)
         if f"./System/Filesystems/{MODULE}" not in content:
             raise RuntimeError("Missing selected module in package")
