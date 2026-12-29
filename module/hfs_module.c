@@ -6,7 +6,7 @@
  * profile. Hosted native relocation uses a formatter-owned redo journal.
  */
 #include <infiltratr/filesystem_module_v2.h>
-#include <infiltratr/filesystem_partition_provider_v2.h>
+#include "filesystem_partition_provider_v2.h"
 #include "hfs_catalog_v2.h"
 #include "hfs_names.h"
 #include <stdint.h>
