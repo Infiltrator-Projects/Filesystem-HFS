@@ -6,6 +6,7 @@
  * profile. Hosted native relocation uses a formatter-owned redo journal.
  */
 #include <infiltratr/filesystem_module_v2.h>
+#include <infiltratr/filesystem_partition_provider_v2.h>
 #include "hfs_catalog_v2.h"
 #include "hfs_names.h"
 #include <stdint.h>
@@ -655,9 +656,10 @@ static const IfsFsGroupHeaderV2 *query(
 }
 __attribute__((used,retain,section(".ifsmeta")))
 static const char identity[]="IFS-MODULE:hfs:common2";
-static const IfsFsModuleApiV2 api={
+static const IfsPartitionModuleV2 api = {
+    {
     .abi_version=IFS_FS_COMMON_ABI_V2,
-    .structure_bytes=sizeof(IfsFsModuleApiV2),
+    .structure_bytes=sizeof(IfsPartitionModuleV2),
     .format_id="hfs",
     #ifdef IFS_HFS_FIRMWARE_BUILD
     .runtime_profiles=IFS_FS_PROFILE_FREESTANDING|IFS_FS_PROFILE_FIRMWARE,
@@ -673,6 +675,8 @@ static const IfsFsModuleApiV2 api={
 #endif
                 ,
     .query_group=query
+},
+    IFS_PARTITION_PROVIDER_V2
 };
 __attribute__((visibility("default")))
-const IfsFsModuleApiV2 *infiltrator_filesystem_api_v2(void) {return &api;}
+const IfsFsModuleApiV2 *infiltrator_filesystem_api_v2(void) {return &api.base;}
