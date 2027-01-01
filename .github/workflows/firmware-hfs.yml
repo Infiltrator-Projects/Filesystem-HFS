@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           DESTDIR="$RUNNER_TEMP/install" cmake --install build
-          module="$RUNNER_TEMP/install/System/Filesystems/HFS.so"
+          module="$RUNNER_TEMP/install/System/Libraries/Filesystems/HFS.so"
           cmp build/HFS.so "$module"
           bash tests/check-freestanding-v2.sh "$module"
       - uses: actions/upload-artifact@v4

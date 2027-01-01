@@ -51,8 +51,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/portable"
           dpkg-deb -x dist/*.deb "$RUNNER_TEMP/portable"
           test "$(find "$RUNNER_TEMP/portable" -type f | wc -l)" = 2
-          bash tests/check_v2_exports.sh "$RUNNER_TEMP/portable/System/Filesystems/HFS.so"
-          sha256sum "$RUNNER_TEMP/portable/System/Filesystems/HFS.so"
+          bash tests/check_v2_exports.sh "$RUNNER_TEMP/portable/System/Libraries/Filesystems/HFS.so"
+          sha256sum "$RUNNER_TEMP/portable/System/Libraries/Filesystems/HFS.so"
       - name: Qualify native source-first RUN with same V2 boundary
         run: |
           set -euo pipefail
@@ -64,14 +64,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/native-root"
           dpkg-deb -x "$deb" "$RUNNER_TEMP/native-root"
           test "$(find "$RUNNER_TEMP/native-root" -type f | wc -l)" = 2
-          bash tests/check_v2_exports.sh "$RUNNER_TEMP/native-root/System/Filesystems/HFS.so"
+          bash tests/check_v2_exports.sh "$RUNNER_TEMP/native-root/System/Libraries/Filesystems/HFS.so"
           test "$(find "$RUNNER_TEMP/native-root" -name '*.ko' | wc -l)" = 0
       - name: Validate packaged Common V2 carrier and freestanding reader
         run: |
           set -euo pipefail
           for module in \
-            "$RUNNER_TEMP/portable/System/Filesystems/HFS.so" \
-            "$RUNNER_TEMP/native-root/System/Filesystems/HFS.so"; do
+            "$RUNNER_TEMP/portable/System/Libraries/Filesystems/HFS.so" \
+            "$RUNNER_TEMP/native-root/System/Libraries/Filesystems/HFS.so"; do
             bash tests/check-freestanding-v2.sh "$module"
           done
       - name: Independent HFS mount and file round-trip on both packaged formatters
@@ -82,7 +82,7 @@ jobs:
           oracle=$(command -v hmount)
           for profile in portable native-root; do
             sh tests/format_oracle.sh "$RUNNER_TEMP/format-check/hfs-native-format-test" \
-              "$RUNNER_TEMP/$profile/System/Filesystems/HFS.so" "$oracle"
+              "$RUNNER_TEMP/$profile/System/Libraries/Filesystems/HFS.so" "$oracle"
           done
       - name: Determine whether this version needs a new release
         id: version

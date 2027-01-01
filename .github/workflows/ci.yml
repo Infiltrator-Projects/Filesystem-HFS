@@ -24,11 +24,11 @@ jobs:
           trap 'rm -rf "$stage"' EXIT
           DESTDIR="$stage" cmake --install build
           test "$(find "$stage" -type f | wc -l)" = 2
-          module="$stage/System/Filesystems/HFS.so"
+          module="$stage/System/Libraries/Filesystems/HFS.so"
           test -s "$module"
           cmp "build/HFS.so" "$module"
           bash tests/check_v2_exports.sh "$module"
-          test -s "$stage/System/Resources/Documentation/Filesystem-HFS.pdf"
+          test -s "$stage/System/Resources/Manuals/Filesystems/HFS.pdf"
           test "$(find "$stage" -name '*.ko' | wc -l)" = 0
       - uses: actions/upload-artifact@v4
         with:

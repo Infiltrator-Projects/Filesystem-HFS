@@ -95,7 +95,6 @@ if(BUILD_TESTING)
   add_test(NAME hfs-v2-duplicate-catalogue-corruption
     COMMAND hfs-duplicate-catalogue-test)
 endif()
-install(TARGETS hfs-driver LIBRARY DESTINATION /System/Filesystems)
+install(TARGETS hfs-driver LIBRARY DESTINATION /System/Libraries/Filesystems)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/docs/HFS.pdf"
-  DESTINATION /System/Resources/Documentation
-  RENAME Filesystem-HFS.pdf)
+  DESTINATION /System/Resources/Manuals/Filesystems RENAME "HFS.pdf")
