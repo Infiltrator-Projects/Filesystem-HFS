@@ -17,7 +17,7 @@ PDF = Path(PDF)
 KIND = CONFIG["build_system"]
 ENGINE = CONFIG.get("backend_revision")
 SLUG = REPO.lower()
-PACKAGE = "infiltrator-" + SLUG
+PACKAGE = SLUG
 if (not re.fullmatch(r"Filesystem-[A-Za-z0-9]+", REPO) or
     not re.fullmatch(r"[A-Z0-9]+\.so", NAME) or
     not re.fullmatch(r"docs/[A-Za-z0-9]+\.pdf", PDF.as_posix()) or
@@ -37,11 +37,9 @@ def install_deps():
         text=True).stdout.strip() != "install ok installed"]
     tools = ("cc", "c++", "make", "cmake", "git", "readelf", "nm",
              "dpkg-deb", "dpkg-query", "pkg-config", "ctest")
-    if missing or any(shutil.which(cmd) is None for cmd in tools):
-        prefix = [] if os.geteuid() == 0 else ["sudo"]
-        apt = [*prefix, "apt-get", "-o", "DPkg::Lock::Timeout=-1"]
-        run([*apt, "update"])
-        run([*apt, "install", "-y", "--no-install-recommends", *packages])
+    missing.extend(cmd for cmd in tools if shutil.which(cmd) is None)
+    if missing:
+        raise SystemExit("Missing build prerequisites  " + ", ".join(dict.fromkeys(missing)))
 
 def prepare_release_source():
     if not ENGINE:
